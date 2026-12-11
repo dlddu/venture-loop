@@ -20,3 +20,19 @@ patches:
           name: data
           persistentVolumeClaim:
             claimName: venture-loop-data
+  # 장부 사본 CronJob 도 같은 운영 PVC 를 읽기 전용으로 본다(RWX). ghcr 패키지가 비공개라 pull
+  # secret 을 붙인다(Deployment 쪽은 flux-cd-apps 의 patch 가 붙인다).
+  - target:
+      kind: CronJob
+      name: venture-loop-ledger-snapshot
+    patch: |-
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/volumes/0
+        value:
+          name: data
+          persistentVolumeClaim:
+            claimName: venture-loop-data
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/imagePullSecrets
+        value:
+          - name: ghcr

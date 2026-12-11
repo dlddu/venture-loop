@@ -128,3 +128,32 @@ func TestEveryRequestIsRecorded(t *testing.T) {
 		t.Fatalf("want 2 recorded requests, got %d", n)
 	}
 }
+
+type recordingNotifier struct {
+	approvals []string
+	switches  []bool
+}
+
+func (r *recordingNotifier) ApprovalRequested(d Decision, req Request) {
+	r.approvals = append(r.approvals, req.Action)
+}
+
+func (r *recordingNotifier) WritesChanged(enabled bool, by, reason string) {
+	r.switches = append(r.switches, enabled)
+}
+
+func TestNotifierHearsApprovalsAndSwitch(t *testing.T) {
+	g, _, _ := newGateway(t, false)
+	n := &recordingNotifier{}
+	g.notifier = n
+	g.SetWrites(true, "test", "on")
+	g.Handle(Request{Agent: "a", Action: "experiment.delete", Reason: "t"})
+	g.Handle(Request{Agent: "a", Action: "experiment.pr", Reason: "t"})
+	g.SetWrites(false, "test", "off")
+	if len(n.approvals) != 1 || n.approvals[0] != "experiment.delete" {
+		t.Fatalf("approvals: %v", n.approvals)
+	}
+	if len(n.switches) != 2 || !n.switches[0] || n.switches[1] {
+		t.Fatalf("switches: %v", n.switches)
+	}
+}

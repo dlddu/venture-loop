@@ -12,6 +12,8 @@ spec:
     matchLabels: {}
   template:
     spec:
+      serviceAccountName: venture-loop
+      automountServiceAccountToken: false
       securityContext:
         seccompProfile:
           type: RuntimeDefault
@@ -27,6 +29,11 @@ spec:
               value: /data
             - name: LISTEN_ADDR
               value: 0.0.0.0:8080
+            # 승인 요청·쓰기 스위치 변경을 휴대폰으로 보낸다. 인증은 아래 pocket-aide-token 볼륨이고,
+            # PocketAide 앱에 `venture-loop/venture-loop` 이 호출자로 등록돼 있어야 받아 준다.
+            # 실패해도 게이트웨이의 판정은 막히지 않는다(로그만 남김).
+            - name: POCKET_AIDE_URL
+              value: http://pocket-aide.pocket-aide.svc.cluster.local:8080
           # AGENT_TOKENS, ADMIN_TOKEN. 운영은 flux-cd-apps 의 ExternalSecret 이 만든다.
           # 없어도 뜬다: 토큰이 없으면 MCP 는 모두 거부, 관리 엔드포인트는 꺼진다(fail closed).
           envFrom:
@@ -61,8 +68,20 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: pocket-aide-token
+              mountPath: /var/run/secrets/pocket-aide
+              readOnly: true
       # emptyDir 는 seam 이다: overlays/prod 가 PVC 로 바꾸고, e2e 는 그대로 둔다.
       # 인덱스 0 을 overlays/prod 의 patch 가 잡고 있으니 볼륨 순서를 바꾸면 함께 고칠 것.
       volumes:
         - name: data
           emptyDir: {}
+        # audience 는 PocketAide 의 K8S_TOKEN_AUDIENCE(기본 pocket-aide)와 같아야 한다. 기본 토큰
+        # (audience = apiserver)을 보내면 받은 쪽이 그 토큰으로 apiserver 를 부를 수 있어 쓰지 않는다.
+        - name: pocket-aide-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: pocket-aide
+                  expirationSeconds: 3600
+                  path: token

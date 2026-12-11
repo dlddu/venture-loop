@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -15,7 +16,9 @@ import (
 
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/ledger"
+	"github.com/dlddu/venture-loop/internal/notify"
 	"github.com/dlddu/venture-loop/internal/server"
+	"github.com/dlddu/venture-loop/internal/snapshot"
 	"github.com/dlddu/venture-loop/policy"
 )
 
@@ -24,6 +27,16 @@ var version = "dev"
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	// venture-loop snapshot <ledger> <out>: the daily CronJob's first step.
+	if len(os.Args) == 4 && os.Args[1] == "snapshot" {
+		r, err := snapshot.Take(os.Args[2], os.Args[3])
+		if err != nil {
+			slog.Error("snapshot", "error", err)
+			os.Exit(1)
+		}
+		json.NewEncoder(os.Stdout).Encode(r)
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("exit", "error", err)
 		os.Exit(1)
@@ -48,8 +61,16 @@ func run() error {
 	}
 	defer l.Close()
 
+	var notifier gateway.Notifier = gateway.LogNotifier{}
+	if url := os.Getenv("POCKET_AIDE_URL"); url != "" {
+		notifier = notify.Notifier{Client: notify.NewPocketAide(url, os.Getenv("POCKET_AIDE_TOKEN_FILE"))}
+		slog.Info("push notifications go to PocketAide", "url", url)
+	} else {
+		slog.Warn("POCKET_AIDE_URL is empty: approval requests are only logged")
+	}
+
 	forced := os.Getenv("WRITES_FORCE_DISABLED") == "true"
-	gw, err := gateway.New(p, l, gateway.LogNotifier{}, forced)
+	gw, err := gateway.New(p, l, notifier, forced)
 	if err != nil {
 		return err
 	}
