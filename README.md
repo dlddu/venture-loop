@@ -15,5 +15,7 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
 - `policy/actions.json`: 행동 목록. 목록에 없는 행동은 거부되고, 이미지에 함께 빌드된다.
 - `internal/ledger`: 추가만 되는 장부(해시 체인 JSONL, `DATA_DIR/ledger.jsonl`). 앞 줄을 고치거나 지우면 기동을 거부한다.
 - 쓰기 스위치: 처음에는 꺼져 있다. 꺼져 있으면 모든 쓰기 행동이 거부되고, 실험 일시정지만 허용된다. `POST /admin/writes`(ADMIN_TOKEN)로 켜고 끈다. `WRITES_FORCE_DISABLED=true`면 무조건 꺼진다.
+- 알림: 승인 요청과 쓰기 스위치 변경을 PocketAide 푸시로 보낸다(`POCKET_AIDE_URL`). PocketAide 앱에 `venture-loop/venture-loop`이 호출자로 등록돼 있어야 받는다.
+- 장부 사본: CronJob `venture-loop-ledger-snapshot`이 매일 03:17(KST) 해시 체인을 검증한 뒤 감사 버킷(S3 객체 잠금)에 올린다. 체인이 깨져 있으면 Job이 실패한다.
 - 보호 경로(`.github/protected-paths.txt`): 정책·판정 코드·장부를 바꾸는 PR은 `review/manual-approval` 커밋 상태가 있어야 통과한다.
 - 배포: k3s 표준 구조(`pr-gate`, SHA 태그 이미지, `deploy` 브랜치, Flux).

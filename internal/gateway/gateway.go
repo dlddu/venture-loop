@@ -48,16 +48,23 @@ const (
 	OutcomeAwaitingHuman = "awaiting_human"
 )
 
-// Notifier tells a person that a decision is waiting for them.
+// Notifier tells a person what needs them: a decision waiting, or the write
+// switch moving. Implementations must not block (internal/notify sends in the
+// background).
 type Notifier interface {
 	ApprovalRequested(d Decision, req Request)
+	WritesChanged(enabled bool, by, reason string)
 }
 
-// LogNotifier only logs. The mobile push path is wired in a later phase.
+// LogNotifier only logs. It is used when PocketAide is not configured.
 type LogNotifier struct{}
 
 func (LogNotifier) ApprovalRequested(d Decision, req Request) {
 	slog.Warn("approval requested", "id", d.ID, "action", req.Action, "agent", req.Agent, "experiment", req.Experiment)
+}
+
+func (LogNotifier) WritesChanged(enabled bool, by, reason string) {
+	slog.Warn("write switch notification", "enabled", enabled, "by", by, "reason", reason)
 }
 
 // Status is the gateway's state as agents and people see it.
@@ -120,6 +127,9 @@ func (g *Gateway) SetWrites(enabled bool, by, reason string) error {
 	}
 	g.writesEnabled = enabled
 	slog.Warn("write switch changed", "enabled", enabled, "by", by, "reason", reason)
+	if g.notifier != nil {
+		g.notifier.WritesChanged(enabled, by, reason)
+	}
 	return nil
 }
 

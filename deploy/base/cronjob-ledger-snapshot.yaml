@@ -1,0 +1,110 @@
+# 장부 사본을 매일 감사 버킷(S3 객체 잠금 Governance, 보관 365일)에 올린다.
+#
+#   1) snapshot (init, 게이트웨이 이미지): 장부의 완결된 줄만 복사하고 해시 체인 전체를 검증한다.
+#      체인이 깨져 있으면 Job 이 실패한다 — 변조된 장부를 멀쩡한 것처럼 보관하지 않는다.
+#   2) upload (aws-cli): 인스턴스 역할로 쓰기 전용 역할(AWS_ASSUME_ROLE_ARN)을 assume 해
+#      ledger/YYYY/MM/DD/ledger-<UTC시각>.jsonl 로 올린다. 객체 잠금 버킷은 체크섬이 있어야
+#      PutObject 를 받으므로 SHA256 체크섬을 붙인다.
+#
+# 설정(AWS_REGION, AUDIT_S3_BUCKET, AWS_ASSUME_ROLE_ARN)은 Secret `venture-loop-config` 에서 온다.
+# 운영은 flux-cd-apps 의 ExternalSecret 이 SSM /flux-cd/venture-loop/config 에서 만든다.
+# 데이터 볼륨은 base 에서 emptyDir seam 이고 overlays/prod 가 운영 PVC 로 바꾼다(인덱스 0).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: venture-loop-ledger-snapshot
+spec:
+  schedule: "17 3 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 604800
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+          initContainers:
+            - name: snapshot
+              # pin 이 deploy 브랜치에서 Deployment 와 같은 SHA 로 고친다.
+              image: ghcr.io/dlddu/venture-loop:bootstrap
+              args: ["snapshot", "/data/ledger.jsonl", "/work/ledger.jsonl"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+          containers:
+            - name: upload
+              image: public.ecr.aws/aws-cli/aws-cli:2.43.7
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  aws --version
+                  if [ ! -s /work/ledger.jsonl ]; then
+                    echo "ledger is empty: nothing to upload"
+                    exit 0
+                  fi
+                  : "${AUDIT_S3_BUCKET:?}" "${AWS_ASSUME_ROLE_ARN:?}" "${AWS_REGION:?}"
+                  printf '[default]\nrole_arn = %s\ncredential_source = Ec2InstanceMetadata\nregion = %s\n' \
+                    "$AWS_ASSUME_ROLE_ARN" "$AWS_REGION" > /tmp/aws-config
+                  export AWS_CONFIG_FILE=/tmp/aws-config
+                  now=$(date -u +%Y%m%dT%H%M%SZ)
+                  key="ledger/$(date -u +%Y/%m/%d)/ledger-${now}.jsonl"
+                  aws s3api put-object --bucket "$AUDIT_S3_BUCKET" --key "$key" \
+                    --body /work/ledger.jsonl --checksum-algorithm SHA256 >/dev/null
+                  echo "uploaded s3://${AUDIT_S3_BUCKET}/${key}"
+              env:
+                - name: HOME
+                  value: /tmp
+              envFrom:
+                - secretRef:
+                    name: venture-loop-config
+                    optional: true
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              emptyDir: {}
+            - name: work
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}
