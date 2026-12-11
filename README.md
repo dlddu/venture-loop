@@ -7,4 +7,4 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
 ## 문서
 
 - [시스템 설계](docs/system-design.md): 원칙, 시스템 구조, 사람이 결정하는 것, 플랫폼 아키텍처, 리스크, 구축 순서
-- [인프라 설계](docs/infrastructure.md): k3s·EFS SQLite 배치, 행동 게이트웨이, 자격증명, 배포 파이프라인, 긴급 중단, 비용
+- [인프라 설계](docs/infrastructure.md): k3s·EFS SQLite·CloudFront 배치, 행동 게이트웨이, 자격증명, 배포 파이프라인, 긴급 중단, 비용
