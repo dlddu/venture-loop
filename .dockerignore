@@ -1,0 +1,7 @@
+.git
+.github
+deploy
+docs
+scripts
+README.md
+**/*_test.go

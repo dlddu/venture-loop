@@ -8,3 +8,12 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
 
 - [시스템 설계](docs/system-design.md): 원칙, 시스템 구조, 사람이 결정하는 것, 플랫폼 아키텍처, 리스크, 구축 순서
 - [인프라 설계](docs/infrastructure.md): k3s·EFS SQLite·CloudFront 배치, 행동 게이트웨이, 자격증명, 배포 파이프라인, 긴급 중단, 비용
+
+## 구성 (1단계: 안전장치)
+
+- `main.go`, `internal/`: 행동 게이트웨이. 에이전트는 `/mcp`(MCP)로 `request_action`을 부르고, 게이트웨이가 정책으로 판정해 장부에 남긴다.
+- `policy/actions.json`: 행동 목록. 목록에 없는 행동은 거부되고, 이미지에 함께 빌드된다.
+- `internal/ledger`: 추가만 되는 장부(해시 체인 JSONL, `DATA_DIR/ledger.jsonl`). 앞 줄을 고치거나 지우면 기동을 거부한다.
+- 쓰기 스위치: 처음에는 꺼져 있다. 꺼져 있으면 모든 쓰기 행동이 거부되고, 실험 일시정지만 허용된다. `POST /admin/writes`(ADMIN_TOKEN)로 켜고 끈다. `WRITES_FORCE_DISABLED=true`면 무조건 꺼진다.
+- 보호 경로(`.github/protected-paths.txt`): 정책·판정 코드·장부를 바꾸는 PR은 `review/manual-approval` 커밋 상태가 있어야 통과한다.
+- 배포: k3s 표준 구조(`pr-gate`, SHA 태그 이미지, `deploy` 브랜치, Flux).

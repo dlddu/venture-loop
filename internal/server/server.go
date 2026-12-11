@@ -1,0 +1,148 @@
+// Package server exposes the gateway over HTTP.
+//
+//	GET  /healthz        liveness and readiness
+//	POST /mcp            MCP (JSON-RPC 2.0, streamable HTTP without SSE) for agents
+//	GET  /admin/writes   write switch state, for people
+//	POST /admin/writes   turn the write switch on or off, for people
+//
+// Agents authenticate with a bearer token from AGENT_TOKENS. With no tokens
+// configured every MCP call is refused (fail closed) unless MCP_AUTH_DISABLED
+// is set. The admin endpoints need ADMIN_TOKEN; without it they are off.
+package server
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/dlddu/venture-loop/internal/gateway"
+)
+
+// Config holds the credentials the server checks.
+type Config struct {
+	// AgentTokens maps a bearer token to the agent name recorded in the ledger.
+	AgentTokens map[string]string
+	// AuthDisabled lets any caller in as "anonymous". For kind e2e only.
+	AuthDisabled bool
+	// AdminToken guards /admin/writes. Empty turns the endpoint off.
+	AdminToken string
+	Version    string
+}
+
+// ParseAgentTokens reads "name=token,name2=token2".
+func ParseAgentTokens(s string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, pair := range strings.Split(s, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		name, token, ok := strings.Cut(pair, "=")
+		if !ok || name == "" || len(token) < 16 {
+			return nil, errors.New("AGENT_TOKENS: want name=token pairs, tokens of 16+ characters")
+		}
+		out[token] = name
+	}
+	return out, nil
+}
+
+// Server serves the gateway.
+type Server struct {
+	gw  *gateway.Gateway
+	cfg Config
+}
+
+// New builds the HTTP handler.
+func New(gw *gateway.Gateway, cfg Config) http.Handler {
+	s := &Server{gw: gw, cfg: cfg}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("POST /mcp", s.handleMCP)
+	mux.HandleFunc("GET /mcp", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "this server does not open SSE streams", http.StatusMethodNotAllowed)
+	})
+	mux.HandleFunc("GET /admin/writes", s.adminOnly(s.getWrites))
+	mux.HandleFunc("POST /admin/writes", s.adminOnly(s.postWrites))
+	return mux
+}
+
+func bearer(r *http.Request) string {
+	v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+func (s *Server) agent(r *http.Request) (string, bool) {
+	if s.cfg.AuthDisabled {
+		return "anonymous", true
+	}
+	tok := bearer(r)
+	if tok == "" {
+		return "", false
+	}
+	for known, name := range s.cfg.AgentTokens {
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(known)) == 1 {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func (s *Server) adminOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.AdminToken == "" {
+			http.Error(w, "admin endpoint is off: ADMIN_TOKEN is not set", http.StatusNotFound)
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.cfg.AdminToken)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) getWrites(w http.ResponseWriter, _ *http.Request) {
+	st := s.gw.Status()
+	writeJSON(w, http.StatusOK, map[string]bool{"writes_enabled": st.WritesEnabled, "forced_disabled": st.ForcedDisabled})
+}
+
+func (s *Server) postWrites(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled *bool  `json:"enabled"`
+		By      string `json:"by"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil || body.Enabled == nil || body.Reason == "" {
+		http.Error(w, `want {"enabled": bool, "by": "...", "reason": "..."}`, http.StatusBadRequest)
+		return
+	}
+	by := body.By
+	if by == "" {
+		by = "admin"
+	}
+	if err := s.gw.SetWrites(*body.Enabled, by, body.Reason); err != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(err, gateway.ErrForcedDisabled) {
+			code = http.StatusConflict
+		}
+		slog.Error("set writes", "error", err)
+		http.Error(w, err.Error(), code)
+		return
+	}
+	s.getWrites(w, r)
+}

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "currency": "KRW",
+  "actions": [
+    {
+      "name": "experiment.pause",
+      "kind": "safety",
+      "verdict": "allow",
+      "description": "실험 일시정지. 위험을 줄이는 행동이라 쓰기 스위치가 꺼져 있어도 허용한다."
+    },
+    {
+      "name": "experiment.pr",
+      "kind": "write",
+      "verdict": "allow",
+      "description": "실험 레포 PR 생성·머지, 배포·롤백(보호 경로 제외)."
+    },
+    {
+      "name": "experiment.create",
+      "kind": "write",
+      "verdict": "allow",
+      "description": "새 실험 생성. 허용 영역과 예산 판정은 2단계에서 붙인다."
+    },
+    {
+      "name": "spend",
+      "kind": "write",
+      "verdict": "allow",
+      "max_amount": 0,
+      "description": "실험 예산 안 지출. 사람이 한도를 정하기 전까지 0이라 모든 지출이 거부된다."
+    },
+    {
+      "name": "support.reply",
+      "kind": "write",
+      "verdict": "allow",
+      "description": "고객 문의 답장."
+    },
+    {
+      "name": "experiment.delete",
+      "kind": "write",
+      "verdict": "approval",
+      "description": "실험 삭제(데이터 포함)."
+    },
+    {
+      "name": "platform.protected_change",
+      "kind": "write",
+      "verdict": "approval",
+      "description": "정책·권한·장부 변경."
+    },
+    {
+      "name": "spend.long_term",
+      "kind": "write",
+      "verdict": "deny",
+      "description": "한도 초과 지출, 연간 결제, 장기 계약."
+    },
+    {
+      "name": "outreach.new",
+      "kind": "write",
+      "verdict": "deny",
+      "description": "새 대외 연락(영업, 제휴)."
+    }
+  ]
+}
