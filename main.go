@@ -1,0 +1,98 @@
+// Command venture-loop serves the action gateway: the one place AI agents ask
+// to change anything, decided by policy and recorded in an append-only ledger.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/ledger"
+	"github.com/dlddu/venture-loop/internal/server"
+	"github.com/dlddu/venture-loop/policy"
+)
+
+// version is set at build time with -ldflags "-X main.version=<sha>".
+var version = "dev"
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if err := run(); err != nil {
+		slog.Error("exit", "error", err)
+		os.Exit(1)
+	}
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func run() error {
+	p, err := policy.Load()
+	if err != nil {
+		return err
+	}
+	l, err := ledger.Open(filepath.Join(env("DATA_DIR", "/data"), "ledger.jsonl"))
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+
+	forced := os.Getenv("WRITES_FORCE_DISABLED") == "true"
+	gw, err := gateway.New(p, l, gateway.LogNotifier{}, forced)
+	if err != nil {
+		return err
+	}
+
+	tokens, err := server.ParseAgentTokens(os.Getenv("AGENT_TOKENS"))
+	if err != nil {
+		return err
+	}
+	cfg := server.Config{
+		AgentTokens:  tokens,
+		AuthDisabled: os.Getenv("MCP_AUTH_DISABLED") == "true",
+		AdminToken:   os.Getenv("ADMIN_TOKEN"),
+		Version:      version,
+	}
+	if cfg.AuthDisabled {
+		slog.Warn("MCP_AUTH_DISABLED is set: any caller is accepted as anonymous")
+	} else if len(tokens) == 0 {
+		slog.Warn("AGENT_TOKENS is empty: every MCP call is refused")
+	}
+	if cfg.AdminToken == "" {
+		slog.Warn("ADMIN_TOKEN is empty: /admin/writes is off")
+	}
+	st := gw.Status()
+	slog.Info("starting", "version", version, "writes_enabled", st.WritesEnabled, "forced_disabled", st.ForcedDisabled,
+		"actions", len(st.Actions), "ledger_entries", len(l.Entries()))
+
+	srv := &http.Server{
+		Addr:              env("LISTEN_ADDR", "0.0.0.0:8080"),
+		Handler:           server.New(gw, cfg),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdown)
+}
