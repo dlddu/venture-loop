@@ -90,6 +90,8 @@ var ExecuteTimeout = 30 * time.Second
 type Notifier interface {
 	ApprovalRequested(d Decision, req Request)
 	WritesChanged(enabled bool, by, reason string)
+	// AgentChanged reports an agent token issued or revoked (op is "issue" or "revoke").
+	AgentChanged(op, name, by, reason string)
 }
 
 // LogNotifier only logs. It is used when PocketAide is not configured.
@@ -101,6 +103,10 @@ func (LogNotifier) ApprovalRequested(d Decision, req Request) {
 
 func (LogNotifier) WritesChanged(enabled bool, by, reason string) {
 	slog.Warn("write switch notification", "enabled", enabled, "by", by, "reason", reason)
+}
+
+func (LogNotifier) AgentChanged(op, name, by, reason string) {
+	slog.Warn("agent token notification", "op", op, "agent", name, "by", by, "reason", reason)
 }
 
 // Status is the gateway's state as agents and people see it.
@@ -122,6 +128,7 @@ type Gateway struct {
 	writesEnabled bool
 	webhooks      map[string]bool // payment webhook ids already in the ledger, filled on first use
 	executors     map[string]Executor
+	agents        map[string]agent // agent name → token hash, replayed from the ledger
 }
 
 // Register makes action run ex when allowed. Call before serving.
@@ -161,14 +168,20 @@ type switchEvent struct {
 func New(p *policy.Policy, l *ledger.Ledger, n Notifier, forcedDisabled bool) (*Gateway, error) {
 	g := &Gateway{policy: p, ledger: l, notifier: n, forcedDisabled: forcedDisabled}
 	for _, e := range l.Entries() {
-		if e.Type != EntryWritesSwitch {
-			continue
+		switch e.Type {
+		case EntryWritesSwitch:
+			var ev switchEvent
+			if err := json.Unmarshal(e.Data, &ev); err != nil {
+				return nil, fmt.Errorf("gateway: ledger entry %d: %w", e.Seq, err)
+			}
+			g.writesEnabled = ev.Enabled
+		case EntryAgentToken:
+			var ev agentEvent
+			if err := json.Unmarshal(e.Data, &ev); err != nil {
+				return nil, fmt.Errorf("gateway: ledger entry %d: %w", e.Seq, err)
+			}
+			g.applyAgent(ev, e.Time)
 		}
-		var ev switchEvent
-		if err := json.Unmarshal(e.Data, &ev); err != nil {
-			return nil, fmt.Errorf("gateway: ledger entry %d: %w", e.Seq, err)
-		}
-		g.writesEnabled = ev.Enabled
 	}
 	return g, nil
 }

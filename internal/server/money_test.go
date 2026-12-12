@@ -81,3 +81,35 @@ func TestPolarWebhookRefusals(t *testing.T) {
 		t.Fatalf("a refused webhook must not reach the ledger, got %d entries", n)
 	}
 }
+
+func TestAgentTokenEndpoints(t *testing.T) {
+	srv, _ := newServer(t, Config{AdminToken: adminToken})
+	do := func(method, path, body, bearer string) *http.Response {
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	mcp := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	if r := do("POST", "/admin/agents", `{"name":"ops","by":"x","reason":"y"}`, "wrong"); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("issue without admin: %d", r.StatusCode)
+	}
+	r := do("POST", "/admin/agents", `{"name":"ops","by":"x","reason":"y"}`, adminToken)
+	var out struct{ Token string }
+	json.NewDecoder(r.Body).Decode(&out)
+	if r.StatusCode != http.StatusCreated || !strings.HasPrefix(out.Token, "vl_agent_") {
+		t.Fatalf("issue: %d %+v", r.StatusCode, out)
+	}
+	if r := do("POST", "/mcp", mcp, out.Token); r.StatusCode != http.StatusOK {
+		t.Fatalf("mcp with issued token: %d", r.StatusCode)
+	}
+	if r := do("DELETE", "/admin/agents/ops?by=x&reason=y", "", adminToken); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("revoke: %d", r.StatusCode)
+	}
+	if r := do("POST", "/mcp", mcp, out.Token); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("mcp after revoke: %d", r.StatusCode)
+	}
+}
