@@ -132,9 +132,7 @@ func run() error {
 		slog.Warn("MCP_AUTH_DISABLED is set: any caller is accepted as anonymous")
 	} else {
 		slog.Info("agents", "issued", len(gw.Agents()), "from_env", len(tokens))
-		if len(tokens) == 0 && len(gw.Agents()) == 0 {
-			slog.Warn("no agent has a token yet: every MCP call is refused until one is issued at POST /admin/agents")
-		}
+		// Agent runs get a token per run (internal/runs); others are issued at POST /admin/agents.
 	}
 	if cfg.AdminToken == "" {
 		slog.Warn("ADMIN_TOKEN is empty: /admin/writes is off")
@@ -177,7 +175,7 @@ func run() error {
 	// IngressRoute behind Authelia (a network policy keeps everything else out).
 	var page *http.Server
 	if addr := os.Getenv("APPROVALS_LISTEN_ADDR"); addr != "" {
-		page = &http.Server{Addr: addr, Handler: approvals.New(gw), ReadHeaderTimeout: 10 * time.Second}
+		page = &http.Server{Addr: addr, Handler: approvals.New(gw).WithRuns(runner).WithVersion(version), ReadHeaderTimeout: 10 * time.Second}
 		go func() { errc <- page.ListenAndServe() }()
 	}
 	select {

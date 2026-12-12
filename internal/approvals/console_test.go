@@ -1,0 +1,87 @@
+package approvals
+
+import (
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/dlddu/venture-loop/internal/gateway"
+)
+
+func consoleGET(t *testing.T, srvURL, u string) string {
+	req, _ := http.NewRequest(http.MethodGet, srvURL+"/", nil)
+	if u != "" {
+		req.Header.Set("Remote-User", u)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.Status + "\n" + string(b)
+}
+
+func formToken(t *testing.T, body, action string) string {
+	m := regexp.MustCompile(`action="` + action + `">\s*<input type="hidden" name="token" value="([0-9a-f]+)"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no form for %s", action)
+	}
+	return m[1]
+}
+
+func TestConsoleShowsStateAndTogglesWrites(t *testing.T) {
+	g, _, srv := setup(t)
+	g.Handle(gateway.Request{Agent: "ops", Action: "experiment.create", Experiment: "shop", Reason: "새 실험"})
+
+	if s := consoleGET(t, srv.URL, ""); !strings.HasPrefix(s, "401") {
+		t.Fatalf("no login: %.40s", s)
+	}
+	body := consoleGET(t, srv.URL, "owner")
+	for _, want := range []string{"쓰기 스위치", "켜짐", "experiment.create", "shop", "새 실험", "정산", "꺼져 있다(AGENT_RUNS)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("console lacks %q", want)
+		}
+	}
+	tok := formToken(t, body, "/writes")
+
+	off := url.Values{"token": {tok}, "enabled": {"false"}, "reason": {"점검"}}
+	if c := post(t, srv, "owner", "/writes", url.Values{"token": {"bad"}, "enabled": {"false"}, "reason": {"x"}}, ""); c != http.StatusForbidden {
+		t.Fatalf("forged: %d", c)
+	}
+	if c := post(t, srv, "owner", "/writes", off, "https://evil.example"); c != http.StatusForbidden {
+		t.Fatalf("cross-site: %d", c)
+	}
+	if c := post(t, srv, "other", "/writes", off, ""); c != http.StatusForbidden {
+		t.Fatalf("token is per user: %d", c)
+	}
+	if !g.Status().WritesEnabled {
+		t.Fatal("switched by a refused form")
+	}
+	if c := post(t, srv, "owner", "/writes", off, ""); c != http.StatusOK || g.Status().WritesEnabled {
+		t.Fatalf("turn off: %d %v", c, g.Status().WritesEnabled)
+	}
+	// no reason: nothing changes
+	on := url.Values{"token": {tok}, "enabled": {"true"}, "reason": {" "}}
+	post(t, srv, "owner", "/writes", on, "")
+	if g.Status().WritesEnabled {
+		t.Fatal("turned on without a reason")
+	}
+}
+
+func TestConsolePauseGoesThroughTheGateway(t *testing.T) {
+	g, _, srv := setup(t)
+	body := consoleGET(t, srv.URL, "owner")
+	tok := formToken(t, body, "/pause")
+	if c := post(t, srv, "owner", "/pause", url.Values{"token": {tok}, "experiment": {"shop"}, "reason": {"오류 급증"}}, ""); c != http.StatusOK {
+		t.Fatalf("pause: %d", c)
+	}
+	reqs := g.RecentRequests(5)
+	last := reqs[len(reqs)-1]
+	if last.Action != "experiment.pause" || last.Agent != "owner:owner" || last.Experiment != "shop" {
+		t.Fatalf("recorded: %+v", last)
+	}
+}

@@ -1,6 +1,7 @@
-// Package approvals is venture-loop's own approval page: the place where the
-// owner answers requests that move money over a limit (a product price above
-// the policy's approval_above).
+// Package approvals is venture-loop's owner console: the approval page where
+// the owner answers requests that move money over a limit (a product price
+// above the policy's approval_above), and the console at / (write switch,
+// agent runs, settlement, recent requests, emergency pause).
 //
 // It runs on its own port. The only way in from outside is an IngressRoute
 // behind Authelia (Traefik forward-auth), which sets Remote-User; a network
@@ -24,13 +25,22 @@ import (
 	"time"
 
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/runs"
 )
 
 // Handler serves GET /approvals and POST /approvals/{id}.
 type Handler struct {
-	gw  *gateway.Gateway
-	key []byte // signs the per-request form token; new on every start
-	mux *http.ServeMux
+	gw      *gateway.Gateway
+	key     []byte // signs the per-request form token; new on every start
+	mux     *http.ServeMux
+	runs    *runs.Runner
+	version string
+}
+
+// WithVersion shows the running version on the console.
+func (h *Handler) WithVersion(v string) *Handler {
+	h.version = v
+	return h
 }
 
 // New builds the page.
@@ -42,6 +52,7 @@ func New(gw *gateway.Gateway) *Handler {
 	h := &Handler{gw: gw, key: key, mux: http.NewServeMux()}
 	h.mux.HandleFunc("GET /approvals", h.list)
 	h.mux.HandleFunc("POST /approvals/{id}", h.decide)
+	h.routeConsole()
 	h.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	return h
 }
@@ -85,6 +96,7 @@ button{font-size:1rem;padding:.5rem 1rem;border-radius:.4rem;border:1px solid #1
 .ok{background:#1c1c1c;color:#fff} .msg{background:#eef6ee;padding:.6rem;border-radius:.4rem}
 input[type=text]{width:100%;padding:.4rem;margin:.4rem 0;box-sizing:border-box}
 </style></head><body>
+<p><a href="/">← 운영 화면</a></p>
 <h1>승인 대기</h1>
 <p class="meta">{{.User}} 로 로그인. 승인하면 그 시점의 쓰기 스위치와 정책으로 다시 확인한 뒤 실행된다.</p>
 {{if .Msg}}<p class="msg">{{.Msg}}</p>{{end}}
