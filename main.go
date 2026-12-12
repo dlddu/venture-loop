@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -22,7 +24,9 @@ import (
 	"github.com/dlddu/venture-loop/internal/ledger"
 	"github.com/dlddu/venture-loop/internal/notify"
 	"github.com/dlddu/venture-loop/internal/polar"
+	"github.com/dlddu/venture-loop/internal/runs"
 	"github.com/dlddu/venture-loop/internal/server"
+	"github.com/dlddu/venture-loop/internal/settle"
 	"github.com/dlddu/venture-loop/internal/snapshot"
 	"github.com/dlddu/venture-loop/policy"
 )
@@ -93,18 +97,18 @@ func run() error {
 		gw.SetApprover(notify.Approver{Client: notify.NewPocketAide(paURL, os.Getenv("POCKET_AIDE_TOKEN_FILE")), Timeout: 24 * time.Hour})
 	}
 	// experiment.pause: needs the pod's service account (RBAC from the experiments platform).
-	if kc, err := kube.InCluster(); err != nil {
-		slog.Warn("experiment.pause has no cluster access", "error", err)
-		kube.Register(gw, nil)
-	} else {
-		kube.Register(gw, kc)
+	kc, kerr := kube.InCluster()
+	if kerr != nil {
+		slog.Warn("experiment.pause has no cluster access", "error", kerr)
+		kc = nil
 	}
+	kube.Register(gw, kc)
 	// experiment.pr: the GitHub App writes only under experiments/<name>/ of
 	// the experiments repo; that repo's checks decide whether it merges.
 	ghApp := &github.App{
 		AppID: secretFrom("GITHUB_APP_ID"), InstallationID: secretFrom("GITHUB_APP_INSTALLATION_ID"),
 		PrivateKey: secretFrom("GITHUB_APP_PRIVATE_KEY"),
-		Repo:       envOr("EXPERIMENTS_REPO", "dlddu/venture-experiments"),
+		Repo:       env("EXPERIMENTS_REPO", "dlddu/venture-experiments"),
 		HTTP:       &http.Client{Timeout: 20 * time.Second},
 	}
 	github.Register(gw, ghApp)
@@ -142,6 +146,19 @@ func run() error {
 	slog.Info("starting", "version", version, "writes_enabled", st.WritesEnabled, "forced_disabled", st.ForcedDisabled,
 		"actions", len(st.Actions), "ledger_entries", len(l.Entries()))
 
+	// Agent runs: Jobs on a schedule, within the usage budget set in Git.
+	var runner *runs.Runner
+	if os.Getenv("AGENT_RUNS") == "on" {
+		runner, err = newRunner(gw, kc, notifier)
+		if err != nil {
+			return err
+		}
+		cfg.Runs = runner
+		slog.Info("agent runs", "hours", runner.Cfg.Hours, "daily_cap", runner.Cfg.DailyCap,
+			"deadline", runner.Cfg.Deadline.String(), "model", runner.Cfg.Model, "cluster", kc != nil)
+	} else {
+		slog.Info("agent runs are off (AGENT_RUNS != on)")
+	}
 	srv := &http.Server{
 		Addr:              env("LISTEN_ADDR", "0.0.0.0:8080"),
 		Handler:           server.New(gw, cfg),
@@ -151,6 +168,9 @@ func run() error {
 	defer stop()
 	go settleDaily(ctx, gw)
 	go pollApprovals(ctx, gw)
+	if runner != nil {
+		go runner.Loop(ctx, 30*time.Second)
+	}
 	errc := make(chan error, 2)
 	go func() { errc <- srv.ListenAndServe() }()
 	// The owner's approval page, on its own port: reached only through the
@@ -194,14 +214,6 @@ func settleDaily(ctx context.Context, gw *gateway.Gateway) {
 	}
 }
 
-// envOr returns the environment variable, or def when it is empty.
-func envOr(name, def string) string {
-	if v := os.Getenv(name); v != "" {
-		return v
-	}
-	return def
-}
-
 // secretFrom returns a getter for a secret that may change while the process
 // runs. <NAME>_FILE (a mounted Secret key, which the kubelet refreshes) wins
 // when it is readable and non-empty; otherwise the <NAME> environment variable.
@@ -233,4 +245,33 @@ func pollApprovals(ctx context.Context, gw *gateway.Gateway) {
 			cancel()
 		}
 	}
+}
+
+// newRunner reads the agent budget from the environment (set in Git).
+func newRunner(gw *gateway.Gateway, kc *kube.Client, n gateway.Notifier) (*runs.Runner, error) {
+	hours, err := runs.ParseHours(env("AGENT_HOURS", "2,3,4,5"))
+	if err != nil {
+		return nil, fmt.Errorf("AGENT_HOURS: %w", err)
+	}
+	daily, err := strconv.Atoi(env("AGENT_DAILY_CAP", "4"))
+	if err != nil || daily < 0 {
+		return nil, fmt.Errorf("AGENT_DAILY_CAP: want a number >= 0")
+	}
+	deadline, err := time.ParseDuration(env("AGENT_DEADLINE", "30m"))
+	if err != nil || deadline < 5*time.Minute {
+		return nil, fmt.Errorf("AGENT_DEADLINE: want a duration of at least 5m")
+	}
+	r := &runs.Runner{
+		GW: gw,
+		Launcher: &kube.AgentJobs{
+			C: kc, Namespace: env("AGENTS_NAMESPACE", "venture-loop-agents"), Image: os.Getenv("AGENT_IMAGE"),
+			GatewayURL:   env("AGENT_GATEWAY_URL", "http://venture-loop.venture-loop.svc.cluster.local"),
+			ClaudeSecret: env("AGENT_CLAUDE_SECRET", "venture-loop-claude-code"),
+		},
+		Cfg: runs.Config{Loc: settle.KST, Hours: hours, DailyCap: daily, Deadline: deadline, Model: env("AGENT_MODEL", "sonnet")},
+	}
+	if p, ok := n.(notify.Notifier); ok {
+		r.Push = p.Push
+	}
+	return r, nil
 }

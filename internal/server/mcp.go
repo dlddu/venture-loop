@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/runs"
 )
 
 const latestProtocol = "2025-06-18"
@@ -44,6 +45,21 @@ var tools = []map[string]any{
 				"params":     map[string]any{"type": "object", "description": "Action-specific parameters."},
 			},
 		},
+	},
+	{
+		"name":        "history",
+		"description": "What happened before this run: the last agent runs with their final reports, and the last gateway requests (who asked what, the verdict, and whether it worked). Read it first so you continue the work instead of repeating it.",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+			"runs":     map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "description": "Runs to show (default 5)."},
+			"requests": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Requests to show (default 30)."},
+		}},
+	},
+	{
+		"name":        "settlement",
+		"description": "Money per experiment from the ledger: orders, revenue, fees, refunds and net profit, for the last N days (KST), in each currency's minor unit (cents).",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+			"days": map[string]any{"type": "integer", "minimum": 1, "maximum": 90, "description": "Days back from now (default 30)."},
+		}},
 	},
 	{
 		"name":        "gateway_status",
@@ -87,7 +103,7 @@ func (s *Server) dispatch(agent string, req rpcRequest) (any, *rpcError) {
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "venture-loop", "version": s.cfg.Version},
-			"instructions":    "Every change you want goes through request_action. Read gateway_status first.",
+			"instructions":    "Every change you want goes through request_action. Read history and gateway_status first.",
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
@@ -120,6 +136,21 @@ func (s *Server) callTool(agent, name string, args json.RawMessage) (any, *rpcEr
 	switch name {
 	case "gateway_status":
 		return toolResult(s.gw.Status(), false), nil
+	case "history":
+		var a struct{ Runs, Requests int }
+		json.Unmarshal(args, &a)
+		a.Runs, a.Requests = within(a.Runs, 5, 20), within(a.Requests, 30, 100)
+		out := map[string]any{"requests": s.gw.RecentRequests(a.Requests), "runs": []runs.Run{}}
+		if s.cfg.Runs != nil {
+			out["runs"] = s.cfg.Runs.Recent(a.Runs)
+		}
+		return toolResult(out, false), nil
+	case "settlement":
+		var a struct{ Days int }
+		json.Unmarshal(args, &a)
+		days := within(a.Days, 30, 90)
+		to := now()
+		return toolResult(s.gw.Settle(to.AddDate(0, 0, -days), to), false), nil
 	case "request_action":
 		var req gateway.Request
 		if len(args) > 0 {
@@ -140,4 +171,15 @@ func (s *Server) callTool(agent, name string, args json.RawMessage) (any, *rpcEr
 	default:
 		return nil, &rpcError{-32602, "unknown tool: " + name}
 	}
+}
+
+// within returns v, or def when v is not set, capped at max.
+func within(v, def, max int) int {
+	if v <= 0 {
+		return def
+	}
+	if v > max {
+		return max
+	}
+	return v
 }

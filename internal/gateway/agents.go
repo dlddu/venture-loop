@@ -71,6 +71,10 @@ func (g *Gateway) applyAgent(ev agentEvent, at time.Time) {
 // IssueAgent makes a new token for name and returns it. Issuing for a name
 // that already has one replaces it: the old token stops working at once.
 func (g *Gateway) IssueAgent(name, by, reason string) (string, error) {
+	return g.issueAgent(name, by, reason, true)
+}
+
+func (g *Gateway) issueAgent(name, by, reason string, push bool) (string, error) {
 	if !agentName.MatchString(name) {
 		return "", ErrBadAgentName
 	}
@@ -93,7 +97,7 @@ func (g *Gateway) IssueAgent(name, by, reason string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("gateway: not recorded, no token issued: %w", err)
 	}
-	if g.notifier != nil {
+	if push && g.notifier != nil {
 		g.notifier.AgentChanged(agentIssue, name, by, reason)
 	}
 	return token, nil
@@ -101,6 +105,10 @@ func (g *Gateway) IssueAgent(name, by, reason string) (string, error) {
 
 // RevokeAgent stops name's token.
 func (g *Gateway) RevokeAgent(name, by, reason string) error {
+	return g.revokeAgent(name, by, reason, true)
+}
+
+func (g *Gateway) revokeAgent(name, by, reason string, push bool) error {
 	if by == "" || reason == "" {
 		return errors.New("gateway: by and reason are required")
 	}
@@ -118,7 +126,7 @@ func (g *Gateway) RevokeAgent(name, by, reason string) error {
 	if err != nil {
 		return fmt.Errorf("gateway: not recorded, token still valid: %w", err)
 	}
-	if g.notifier != nil {
+	if push && g.notifier != nil {
 		g.notifier.AgentChanged(agentRevoke, name, by, reason)
 	}
 	return nil
