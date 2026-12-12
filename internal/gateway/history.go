@@ -105,3 +105,6 @@ func (g *Gateway) RevokeRunAgent(name, reason string) error {
 	}
 	return err
 }
+
+// LedgerSize is the number of ledger lines.
+func (g *Gateway) LedgerSize() int { return len(g.ledger.Entries()) }

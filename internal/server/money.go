@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/dlddu/venture-loop/internal/payments"
@@ -13,32 +14,60 @@ import (
 // now is replaced in tests.
 var now = time.Now
 
+// webhook results since start, for /metrics.
+var webhooks = struct {
+	sync.Mutex
+	n map[string]int64
+}{n: map[string]int64{}}
+
+func countWebhook(result string) {
+	webhooks.Lock()
+	webhooks.n[result]++
+	webhooks.Unlock()
+}
+
+// WebhookCounts returns how many Polar webhooks ended each way since start.
+func WebhookCounts() map[string]int64 {
+	webhooks.Lock()
+	defer webhooks.Unlock()
+	out := make(map[string]int64, len(webhooks.n))
+	for k, v := range webhooks.n {
+		out[k] = v
+	}
+	return out
+}
+
 func (s *Server) polarWebhook(w http.ResponseWriter, r *http.Request) {
 	secret := ""
 	if s.cfg.PolarWebhookSecret != nil {
 		secret = s.cfg.PolarWebhookSecret()
 	}
 	if secret == "" {
+		countWebhook("unconfigured")
 		http.Error(w, "receiver is not configured", http.StatusServiceUnavailable)
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
+		countWebhook("too_large")
 		http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	id, err := payments.Verify(secret, r.Header, body, now())
 	if err != nil {
+		countWebhook("bad_signature")
 		slog.Warn("polar webhook refused", "error", err, "remote", r.RemoteAddr)
 		http.Error(w, "invalid signature", http.StatusUnauthorized)
 		return
 	}
 	evt, isOrder, err := payments.Parse(body)
 	if err != nil {
+		countWebhook("unreadable")
 		http.Error(w, "unreadable event", http.StatusBadRequest)
 		return
 	}
 	if !isOrder {
+		countWebhook("ignored")
 		w.WriteHeader(http.StatusAccepted) // not money: acknowledged, not recorded
 		return
 	}
@@ -55,9 +84,15 @@ func (s *Server) polarWebhook(w http.ResponseWriter, r *http.Request) {
 	recorded, err := s.gw.RecordPayment(rec)
 	if err != nil {
 		// 5xx makes Polar retry; the webhook id keeps the retry from double counting.
+		countWebhook("error")
 		slog.Error("polar webhook not recorded", "error", err, "webhook_id", id)
 		http.Error(w, "not recorded", http.StatusInternalServerError)
 		return
+	}
+	if recorded {
+		countWebhook("recorded")
+	} else {
+		countWebhook("duplicate")
 	}
 	slog.Info("polar webhook", "webhook_id", id, "type", evt.Type, "order", o.ID, "experiment", rec.Experiment, "recorded", recorded)
 	w.WriteHeader(http.StatusOK)
