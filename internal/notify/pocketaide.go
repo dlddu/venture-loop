@@ -135,6 +135,9 @@ func (n Notifier) send(title, body string) {
 	}()
 }
 
+// Push sends any other notification (agent run reports).
+func (n Notifier) Push(title, body string) { n.send(title, body) }
+
 // ApprovalRequested tells the owner a decision is waiting.
 func (n Notifier) ApprovalRequested(d gateway.Decision, req gateway.Request) {
 	body := fmt.Sprintf("요청 #%d · 행동 %s · 에이전트 %s", d.ID, req.Action, req.Agent)

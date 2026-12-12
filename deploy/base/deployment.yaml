@@ -57,6 +57,24 @@ spec:
               value: /var/run/secrets/github-app/GITHUB_APP_PRIVATE_KEY
             - name: EXPERIMENTS_REPO
               value: dlddu/venture-experiments
+            # 에이전트 실행(internal/runs). 예산(2026-12-12 사람 결정, 권장안): 새벽 02–05시 KST 매시
+            # 한 번, 하루 4회, 회당 30분, 한 번에 하나, sonnet. Claude 구독 토큰을 쓰므로 돈이 아니라
+            # 사용량 한도를 나눠 쓴다 — 한도에 걸리면 그날 남은 실행은 건너뛴다. 바꾸는 것은 이 값들의 PR.
+            - name: AGENT_RUNS
+              value: "on"
+            - name: AGENT_HOURS
+              value: "2,3,4,5"
+            - name: AGENT_DAILY_CAP
+              value: "4"
+            - name: AGENT_DEADLINE
+              value: 30m
+            - name: AGENT_MODEL
+              value: sonnet
+            - name: AGENTS_NAMESPACE
+              value: venture-loop-agents
+            # image.yml 의 pin 이 deploy/ 전체에서 이 참조를 main SHA 로 고정한다.
+            - name: AGENT_IMAGE
+              value: ghcr.io/dlddu/venture-loop-agent:bootstrap
             # 금액 한도를 넘은 요청(예: 50달러 초과 상품)을 사람이 답하는 페이지. 이 포트는 Authelia 뒤의
             # IngressRoute(flux-cd-apps)로만 열리고, 네트워크 정책이 Traefik 말고는 들이지 않는다.
             - name: APPROVALS_LISTEN_ADDR

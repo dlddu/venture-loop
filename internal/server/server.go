@@ -9,6 +9,8 @@
 //	POST /admin/approvals/{id}  a person's answer: {"approve": bool, "by", "reason"}
 //	GET  /admin/writes   write switch state, for people
 //	POST /admin/writes   turn the write switch on or off, for people
+//	GET  /admin/runs     agent runs, newest last
+//	POST /admin/runs     start an agent run now: {"by", "reason"} (counts against the day's budget)
 //	GET  /admin/settlement  per-experiment money for a KST day (?date=YYYY-MM-DD, default today)
 //	POST /webhooks/polar   Polar order webhooks; the only path exposed to the internet
 //
@@ -19,6 +21,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -28,6 +31,7 @@ import (
 	"strings"
 
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/runs"
 )
 
 // Config holds the credentials the server checks.
@@ -44,6 +48,16 @@ type Config struct {
 	// Nil or empty turns the endpoint off (503): an unconfigured receiver
 	// never records anything.
 	PolarWebhookSecret func() string
+	// Runs is the agent runner; nil turns /admin/runs off and leaves run
+	// history out of the agents' history tool.
+	Runs Runs
+}
+
+// Runs is what the server needs from the agent runner.
+type Runs interface {
+	StartNow(ctx context.Context, by string) (runs.Run, error)
+	Runs() []runs.Run
+	Recent(n int) []runs.Run
 }
 
 // ParseAgentTokens reads "name=token,name2=token2".
@@ -90,6 +104,8 @@ func New(gw *gateway.Gateway, cfg Config) http.Handler {
 	mux.HandleFunc("POST /admin/approvals/{id}", s.adminOnly(s.postApproval))
 	mux.HandleFunc("GET /admin/writes", s.adminOnly(s.getWrites))
 	mux.HandleFunc("POST /admin/writes", s.adminOnly(s.postWrites))
+	mux.HandleFunc("GET /admin/runs", s.adminOnly(s.getRuns))
+	mux.HandleFunc("POST /admin/runs", s.adminOnly(s.postRun))
 	return mux
 }
 
@@ -237,4 +253,34 @@ func (s *Server) postApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) getRuns(w http.ResponseWriter, _ *http.Request) {
+	if s.cfg.Runs == nil {
+		http.Error(w, "agent runs are off", http.StatusServiceUnavailable)
+		return
+	}
+	all := s.cfg.Runs.Runs()
+	if len(all) > 50 {
+		all = all[len(all)-50:]
+	}
+	writeJSON(w, http.StatusOK, all)
+}
+
+func (s *Server) postRun(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Runs == nil {
+		http.Error(w, "agent runs are off", http.StatusServiceUnavailable)
+		return
+	}
+	var body struct{ By, Reason string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil || body.By == "" || body.Reason == "" {
+		http.Error(w, `want {"by": "...", "reason": "..."}`, http.StatusBadRequest)
+		return
+	}
+	run, err := s.cfg.Runs.StartNow(r.Context(), body.By+": "+body.Reason)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusCreated, run)
 }

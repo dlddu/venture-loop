@@ -35,3 +35,9 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
 - 승인 후 실행: 그 밖에 정책이 사람에게 보내는 요청(예: 실험 삭제)은 PocketAide 승인으로 열린다. 게이트웨이가 15초마다 답을 확인하고, 승인되면 그때의 쓰기 스위치·정책 거부·한도로 다시 확인한 뒤 실행한다. PocketAide 가 자동 응답으로 바로 승인한 경우는 장부에 `pocket-aide (auto)` 로 남는다. PocketAide 가 없을 때는 `GET/POST /admin/approvals`로 사람이 답한다.
 - `experiment.pause`: 실험의 Flux Kustomization 을 멈추고(Flux 가 되돌리지 않게) 그 네임스페이스의 Deployment 를 모두 0 으로 줄인다. 안전 행동이라 쓰기 스위치가 꺼져 있어도 허용된다. 다시 켜는 것은 사람이 한다. 권한은 실험 플랫폼이 실험 네임스페이스마다 이 서비스 계정에 준다.
 - `experiment.pr`: 실험 하나의 변경을 venture-experiments PR 로 연다. params 는 `title`, `body`, `files`(`path` 와 `content`·`content_base64`·`delete` 중 하나)이고, 경로는 `experiments/<실험>/` 아래로만 붙는다(`..`, 절대 경로, `.git` 거부, 파일 100개·전체 2MB 까지). GitHub App 토큰은 그 레포의 contents·pull_requests 쓰기로만 좁혀 받는다. PR 은 squash 자동 머지를 켜 두고, 머지 여부는 그 레포의 pr-gate·protected-paths 가 정한다. 결과는 PR 번호·주소·브랜치(`venture-loop/<실험>/<요청 id>`)·자동 머지 여부다. 키는 SSM `/flux-cd/venture-loop/github-app` → Secret `venture-loop-github-app` 파일로 읽는다.
+- 에이전트 실행(`internal/runs`, `agent/`): 게이트웨이가 정해진 시각에 `venture-loop-agents` 네임스페이스에 Job 을 만들어 Claude Code(`agent/Dockerfile`)를 한 번 돌린다. 지침은 `agent/PLAYBOOK.md`.
+  - 예산(배포 env, 바꾸려면 PR): 02–05시 KST 매시 한 번, 하루 4회(사람이 `POST /admin/runs`로 시작한 것도 포함), 회당 30분(Job `activeDeadlineSeconds`), 한 번에 하나, 모델 sonnet. 횟수는 장부(`agent_run`)에서 세므로 재시작해도 초기화되지 않는다.
+  - 자격 증명: 실행마다 게이트웨이가 토큰 `run-<번호>` 를 발급해 Job 이 소유한 Secret 으로 넘기고, 끝나면 폐기한다. Claude 토큰은 SSM `/flux-cd/venture-loop/claude-code`(session-platform 토큰 사본, 따로 관리 예정) → Secret `venture-loop-claude-code`.
+  - 도구: MCP `history`(이전 실행 보고와 최근 요청), `gateway_status`, `settlement`, `request_action`, 실험 레포 읽기 전용 사본, 웹 조회. 셸과 파일 쓰기는 없다.
+  - 끝나면: 에이전트의 마지막 보고(`VL_RESULT` 줄)를 장부에 남기고 푸시한다. 구독 사용량 한도에 걸리면(종료 코드 75) 그날 남은 실행은 건너뛴다.
+  - 쓰기 스위치가 꺼져 있으면 에이전트는 상황을 보고 계획만 남긴다.

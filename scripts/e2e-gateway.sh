@@ -67,4 +67,12 @@ echo "ok  issued agent token → 200"
 curl -fsS -X DELETE "$BASE/admin/agents/e2e-issued?by=e2e&reason=e2e" -H "Authorization: Bearer $ADMIN"
 [ "$(code "$issued")" = 401 ] || { echo "::error::revoked token still accepted"; exit 1; }
 echo "ok  revoked agent token → 401"
+# Agent runs: the runner is on and its history is readable (no Job starts in kind).
+runs=$(curl -fsS "$BASE/admin/runs" -H "Authorization: Bearer $ADMIN" | jq -r 'type')
+[ "$runs" = array ] || { echo "::error::/admin/runs: want an array, got $runs"; exit 1; }
+echo "ok  /admin/runs → array"
+tools=$(curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | jq -r '[.result.tools[].name] | sort | join(",")')
+[ "$tools" = "gateway_status,history,request_action,settlement" ] || { echo "::error::tools: $tools"; exit 1; }
+echo "ok  MCP tools → $tools"
 echo "gateway e2e passed"
