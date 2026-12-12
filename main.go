@@ -18,6 +18,7 @@ import (
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/ledger"
 	"github.com/dlddu/venture-loop/internal/notify"
+	"github.com/dlddu/venture-loop/internal/polar"
 	"github.com/dlddu/venture-loop/internal/server"
 	"github.com/dlddu/venture-loop/internal/snapshot"
 	"github.com/dlddu/venture-loop/policy"
@@ -75,6 +76,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
+
+	// Polar product actions. The API defaults to the sandbox: selling for real
+	// is a change of POLAR_API_URL in Git, which a person merges.
+	polarURL := os.Getenv("POLAR_API_URL")
+	if polarURL == "" {
+		polarURL = polar.Sandbox
+	}
+	polarToken := secretFrom("POLAR_ACCESS_TOKEN")
+	polar.Register(gw, &polar.Client{BaseURL: polarURL, Token: polarToken, HTTP: &http.Client{Timeout: 20 * time.Second}}, polar.LoadProducts(gw.Results()))
+	slog.Info("polar actions", "api", polarURL, "token_configured", polarToken() != "")
 
 	tokens, err := server.ParseAgentTokens(os.Getenv("AGENT_TOKENS"))
 	if err != nil {

@@ -22,6 +22,8 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
 
 ## 구성 (2단계: 측정)
 
+- 상품 관리: `product.create`·`product.update`·`product.archive`·`checkout_link.create` 행동. 에이전트가 `request_action`으로 요청하면 게이트웨이가 정책으로 판정한 뒤 Polar API를 직접 호출하고(`internal/polar`), 결과를 장부에 `action_result`로 남긴다. 금액은 에이전트가 보낸 값이 아니라 params의 가격(USD 센트)으로 판정하고, 50달러를 넘으면 사람 승인. 상품 메타데이터 `experiment`는 게이트웨이가 넣고, 게이트웨이가 그 실험을 위해 만든 상품만 바꿀 수 있다. API는 `POLAR_API_URL`(기본 샌드박스).
+
 - 결제 수신(`POST /webhooks/polar`): Polar 주문 웹훅(`order.paid`, `order.refunded`)을 Standard Webhooks 서명(5분 허용)으로 검증한 뒤 장부에 `payment_event`로 남긴다. 같은 `webhook-id`의 재전송은 한 번만 센다. `POLAR_WEBHOOK_SECRET`이 비어 있으면 503으로 꺼져 있다. 인터넷에 열리는 유일한 경로다.
 - 실험 귀속: 주문 또는 상품 메타데이터의 `experiment` 값. 없으면 `unassigned`.
 - 정산(`internal/settle`): 실험·통화별로 매출(할인 후·세금 전 `net_amount`), 환불, Polar 수수료(주문의 `platform_fee_amount`, 없으면 결제액 5% + 50¢로 추정하고 `fees_estimated`에 건수를 센다), 비용(`cost` 항목), 순이익을 장부만으로 계산한다. 매일 전날(KST) 정산을 장부에 `settlement`로 한 번 남기고, `GET /admin/settlement?date=YYYY-MM-DD`(ADMIN_TOKEN)로 아무 날이나 볼 수 있다. 금액은 최소 단위(센트)다.
