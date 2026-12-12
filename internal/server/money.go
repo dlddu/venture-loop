@@ -14,7 +14,11 @@ import (
 var now = time.Now
 
 func (s *Server) polarWebhook(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.PolarWebhookSecret == "" {
+	secret := ""
+	if s.cfg.PolarWebhookSecret != nil {
+		secret = s.cfg.PolarWebhookSecret()
+	}
+	if secret == "" {
 		http.Error(w, "receiver is not configured", http.StatusServiceUnavailable)
 		return
 	}
@@ -23,7 +27,7 @@ func (s *Server) polarWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	id, err := payments.Verify(s.cfg.PolarWebhookSecret, r.Header, body, now())
+	id, err := payments.Verify(secret, r.Header, body, now())
 	if err != nil {
 		slog.Warn("polar webhook refused", "error", err, "remote", r.RemoteAddr)
 		http.Error(w, "invalid signature", http.StatusUnauthorized)

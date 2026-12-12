@@ -33,7 +33,7 @@ func postWebhook(t *testing.T, url, id, body string, at time.Time) int {
 }
 
 func TestPolarWebhookToSettlement(t *testing.T) {
-	srv, _ := newServer(t, Config{AdminToken: adminToken, PolarWebhookSecret: webhookSecret})
+	srv, _ := newServer(t, Config{AdminToken: adminToken, PolarWebhookSecret: func() string { return webhookSecret }})
 	at := time.Now()
 	paid := `{"type":"order.paid","data":{"id":"o1","currency":"usd","net_amount":1000,"total_amount":1000,"product":{"name":"p","metadata":{"experiment":"exp-a"}}}}`
 
@@ -73,7 +73,7 @@ func TestPolarWebhookRefusals(t *testing.T) {
 	if c := postWebhook(t, off.URL, "e", `{}`, time.Now()); c != http.StatusServiceUnavailable {
 		t.Fatalf("unconfigured: %d", c)
 	}
-	on, l := newServer(t, Config{PolarWebhookSecret: "whsec_" + base64.StdEncoding.EncodeToString([]byte("another-key"))})
+	on, l := newServer(t, Config{PolarWebhookSecret: func() string { return "whsec_" + base64.StdEncoding.EncodeToString([]byte("another-key")) }})
 	if c := postWebhook(t, on.URL, "e", `{"type":"order.paid","data":{}}`, time.Now()); c != http.StatusUnauthorized {
 		t.Fatalf("wrong secret: %d", c)
 	}

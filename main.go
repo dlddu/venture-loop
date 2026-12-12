@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -85,7 +86,7 @@ func run() error {
 		AdminToken:   os.Getenv("ADMIN_TOKEN"),
 		Version:      version,
 		// Polar order webhooks. Empty keeps the receiver off (503).
-		PolarWebhookSecret: os.Getenv("POLAR_WEBHOOK_SECRET"),
+		PolarWebhookSecret: secretFrom("POLAR_WEBHOOK_SECRET"),
 	}
 	if cfg.AuthDisabled {
 		slog.Warn("MCP_AUTH_DISABLED is set: any caller is accepted as anonymous")
@@ -95,8 +96,8 @@ func run() error {
 	if cfg.AdminToken == "" {
 		slog.Warn("ADMIN_TOKEN is empty: /admin/writes is off")
 	}
-	if cfg.PolarWebhookSecret == "" {
-		slog.Warn("POLAR_WEBHOOK_SECRET is empty: /webhooks/polar answers 503")
+	if cfg.PolarWebhookSecret() == "" {
+		slog.Warn("POLAR_WEBHOOK_SECRET is empty for now: /webhooks/polar answers 503 until it is set")
 	}
 	st := gw.Status()
 	slog.Info("starting", "version", version, "writes_enabled", st.WritesEnabled, "forced_disabled", st.ForcedDisabled,
@@ -140,5 +141,22 @@ func settleDaily(ctx context.Context, gw *gateway.Gateway) {
 			return
 		case <-tick.C:
 		}
+	}
+}
+
+// secretFrom returns a getter for a secret that may change while the process
+// runs. <NAME>_FILE (a mounted Secret key, which the kubelet refreshes) wins
+// when it is readable and non-empty; otherwise the <NAME> environment variable.
+func secretFrom(name string) func() string {
+	file, env := os.Getenv(name+"_FILE"), os.Getenv(name)
+	return func() string {
+		if file != "" {
+			if b, err := os.ReadFile(file); err == nil {
+				if v := strings.TrimSpace(string(b)); v != "" {
+					return v
+				}
+			}
+		}
+		return env
 	}
 }

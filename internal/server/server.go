@@ -32,9 +32,11 @@ type Config struct {
 	// AdminToken guards /admin/writes. Empty turns the endpoint off.
 	AdminToken string
 	Version    string
-	// PolarWebhookSecret verifies POST /webhooks/polar. Empty turns the
-	// endpoint off (503), so an unconfigured receiver never records anything.
-	PolarWebhookSecret string
+	// PolarWebhookSecret gives the key that verifies POST /webhooks/polar. It
+	// is asked on every webhook, so a rotated key applies without a restart.
+	// Nil or empty turns the endpoint off (503): an unconfigured receiver
+	// never records anything.
+	PolarWebhookSecret func() string
 }
 
 // ParseAgentTokens reads "name=token,name2=token2".
