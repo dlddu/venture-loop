@@ -15,7 +15,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dlddu/venture-loop/internal/approvals"
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/kube"
 	"github.com/dlddu/venture-loop/internal/ledger"
 	"github.com/dlddu/venture-loop/internal/notify"
 	"github.com/dlddu/venture-loop/internal/polar"
@@ -65,7 +67,7 @@ func run() error {
 
 	var notifier gateway.Notifier = gateway.LogNotifier{}
 	if url := os.Getenv("POCKET_AIDE_URL"); url != "" {
-		notifier = notify.Notifier{Client: notify.NewPocketAide(url, os.Getenv("POCKET_AIDE_TOKEN_FILE"))}
+		notifier = notify.Notifier{Client: notify.NewPocketAide(url, os.Getenv("POCKET_AIDE_TOKEN_FILE")), ApprovalsURL: os.Getenv("APPROVALS_URL")}
 		slog.Info("push notifications go to PocketAide", "url", url)
 	} else {
 		slog.Warn("POCKET_AIDE_URL is empty: approval requests are only logged")
@@ -84,6 +86,18 @@ func run() error {
 		polarURL = polar.Sandbox
 	}
 	polarToken := secretFrom("POLAR_ACCESS_TOKEN")
+	// Requests the policy sends to a person become PocketAide approvals; the
+	// gateway polls for the answer and runs approved requests.
+	if paURL := os.Getenv("POCKET_AIDE_URL"); paURL != "" {
+		gw.SetApprover(notify.Approver{Client: notify.NewPocketAide(paURL, os.Getenv("POCKET_AIDE_TOKEN_FILE")), Timeout: 24 * time.Hour})
+	}
+	// experiment.pause: needs the pod's service account (RBAC from the experiments platform).
+	if kc, err := kube.InCluster(); err != nil {
+		slog.Warn("experiment.pause has no cluster access", "error", err)
+		kube.Register(gw, nil)
+	} else {
+		kube.Register(gw, kc)
+	}
 	polar.Register(gw, &polar.Client{BaseURL: polarURL, Token: polarToken, HTTP: &http.Client{Timeout: 20 * time.Second}}, polar.LoadProducts(gw.Results()))
 	slog.Info("polar actions", "api", polarURL, "token_configured", polarToken() != "")
 
@@ -125,8 +139,16 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go settleDaily(ctx, gw)
-	errc := make(chan error, 1)
+	go pollApprovals(ctx, gw)
+	errc := make(chan error, 2)
 	go func() { errc <- srv.ListenAndServe() }()
+	// The owner's approval page, on its own port: reached only through the
+	// IngressRoute behind Authelia (a network policy keeps everything else out).
+	var page *http.Server
+	if addr := os.Getenv("APPROVALS_LISTEN_ADDR"); addr != "" {
+		page = &http.Server{Addr: addr, Handler: approvals.New(gw), ReadHeaderTimeout: 10 * time.Second}
+		go func() { errc <- page.ListenAndServe() }()
+	}
 	select {
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
@@ -136,6 +158,9 @@ func run() error {
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if page != nil {
+		page.Shutdown(shutdown)
+	}
 	return srv.Shutdown(shutdown)
 }
 
@@ -172,5 +197,21 @@ func secretFrom(name string) func() string {
 			}
 		}
 		return env
+	}
+}
+
+// pollApprovals asks PocketAide about waiting approvals every 15 seconds.
+func pollApprovals(ctx context.Context, gw *gateway.Gateway) {
+	tick := time.NewTicker(15 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			gw.PollApprovals(pctx)
+			cancel()
+		}
 	}
 }

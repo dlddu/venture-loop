@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dlddu/venture-loop/internal/gateway"
 )
 
 func tokenFile(t *testing.T, token string) string {
@@ -62,5 +64,40 @@ func TestSendWithoutToken(t *testing.T) {
 	_, err := NewPocketAide("http://127.0.0.1:1", filepath.Join(t.TempDir(), "missing")).Send(context.Background(), "t", "b")
 	if err == nil {
 		t.Fatal("a missing token file must fail")
+	}
+}
+
+func TestApprover(t *testing.T) {
+	var created map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sa-token" {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/external/approvals":
+			json.NewDecoder(r.Body).Decode(&created)
+			w.Write([]byte(`{"id":"apr-1","status":"PENDING"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/external/approvals/apr-1":
+			w.Write([]byte(`{"id":"apr-1","status":"APPROVED"}`))
+		default:
+			http.Error(w, "unexpected", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	a := Approver{Client: NewPocketAide(srv.URL, tokenFile(t, "sa-token"))}
+	id, status, err := a.Request(context.Background(),
+		gateway.Decision{ID: 7, Reason: "over_approval_limit"},
+		gateway.Request{Agent: "ops", Action: "product.create", Experiment: "x", Amount: 9900, Reason: "launch", Params: []byte(`{"price_amount":9900}`)})
+	if err != nil || id != "apr-1" || status != "PENDING" {
+		t.Fatalf("request: %q %q %v", id, status, err)
+	}
+	if created["requesterName"] != Requester || created["timeoutSeconds"].(float64) != 86400 ||
+		!strings.Contains(created["context"].(string), "product.create") || !strings.HasPrefix(created["externalId"].(string), "venture-loop-7-") {
+		t.Fatalf("payload: %v", created)
+	}
+	if s, err := a.Status(context.Background(), "apr-1"); err != nil || s != "APPROVED" {
+		t.Fatalf("status: %q %v", s, err)
 	}
 }

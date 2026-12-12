@@ -13,6 +13,7 @@ resources:
   - serviceaccount.yaml
   - deployment.yaml
   - service.yaml
+  - network-policy.yaml
   - cronjob-ledger-snapshot.yaml
 labels:
   - includeSelectors: true

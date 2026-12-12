@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -112,6 +113,9 @@ func (p *PocketAide) Send(ctx context.Context, title, body string) (int, error) 
 // outcome is logged.
 type Notifier struct {
 	Client *PocketAide
+	// ApprovalsURL is venture-loop's own approval page; a push about a
+	// waiting request links to it.
+	ApprovalsURL string
 }
 
 func (n Notifier) send(title, body string) {
@@ -141,6 +145,9 @@ func (n Notifier) ApprovalRequested(d gateway.Decision, req gateway.Request) {
 		body += fmt.Sprintf(" · 금액 %d", req.Amount)
 	}
 	body += "\n사유: " + req.Reason
+	if n.ApprovalsURL != "" {
+		body += "\n승인: " + n.ApprovalsURL
+	}
 	n.send("승인 필요: "+req.Action, body)
 }
 
@@ -160,4 +167,79 @@ func (n Notifier) WritesChanged(enabled bool, by, reason string) {
 		state = "켜짐"
 	}
 	n.send("쓰기 스위치 "+state, fmt.Sprintf("변경: %s\n사유: %s", by, reason))
+}
+
+// Approver opens PocketAide approvals (/api/external/approvals) for requests
+// the policy sends to a person. PocketAide pushes the approval itself and the
+// owner answers it in the app; the gateway polls for the answer.
+type Approver struct {
+	Client *PocketAide
+	// Timeout is how long PocketAide keeps an approval open before EXPIRED.
+	Timeout time.Duration
+}
+
+func (a Approver) do(ctx context.Context, method, path string, body any) (id, status string, err error) {
+	raw, err := os.ReadFile(a.Client.tokenFile)
+	if err != nil {
+		return "", "", fmt.Errorf("pocket-aide token: %w", err)
+	}
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.Client.baseURL+path, rd)
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(raw)))
+	resp, err := a.Client.http.Do(req)
+	if err != nil {
+		return "", "", fmt.Errorf("pocket-aide: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", "", fmt.Errorf("pocket-aide %s %s returned %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	var out struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return "", "", fmt.Errorf("pocket-aide: unreadable response: %w", err)
+	}
+	return out.ID, out.Status, nil
+}
+
+// Request implements gateway.Approver.
+func (a Approver) Request(ctx context.Context, d gateway.Decision, req gateway.Request) (string, string, error) {
+	params := string(req.Params)
+	if len(params) > 1500 {
+		params = params[:1500] + "…"
+	}
+	text := fmt.Sprintf("venture-loop 요청 #%d\n행동: %s\n실험: %s\n에이전트: %s\n금액: %d\n판정 사유: %s\n요청 사유: %s\n파라미터: %s",
+		d.ID, req.Action, req.Experiment, req.Agent, req.Amount, d.Reason, req.Reason, params)
+	timeout := a.Timeout
+	if timeout <= 0 {
+		timeout = 24 * time.Hour
+	}
+	id, status, err := a.do(ctx, http.MethodPost, "/api/external/approvals", map[string]any{
+		"externalId":     fmt.Sprintf("venture-loop-%d-%d", d.ID, time.Now().UnixNano()),
+		"context":        text,
+		"requesterName":  Requester,
+		"timeoutSeconds": int(timeout / time.Second),
+		"reason":         truncate(req.Reason, 500),
+	})
+	if err == nil && id == "" {
+		err = fmt.Errorf("pocket-aide: approval created without an id")
+	}
+	return id, status, err
+}
+
+// Status implements gateway.Approver.
+func (a Approver) Status(ctx context.Context, id string) (string, error) {
+	_, status, err := a.do(ctx, http.MethodGet, "/api/external/approvals/"+url.PathEscape(id), nil)
+	return status, err
 }
