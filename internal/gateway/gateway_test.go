@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +141,8 @@ func (r *recordingNotifier) ApprovalRequested(d Decision, req Request) {
 	r.approvals = append(r.approvals, req.Action)
 }
 
+func (r *recordingNotifier) AgentChanged(op, name, by, reason string) {}
+
 func (r *recordingNotifier) WritesChanged(enabled bool, by, reason string) {
 	r.switches = append(r.switches, enabled)
 }
@@ -197,5 +200,51 @@ func TestRecordPaymentIdempotent(t *testing.T) {
 	g2, _ := New(pol, l2, nil, false)
 	if ok, _ := g2.RecordPayment(p); ok {
 		t.Fatal("a retry after restart must not be recorded")
+	}
+}
+
+func TestAgentTokens(t *testing.T) {
+	g, l, path := newGateway(t, false)
+	tok, err := g.IssueAgent("ops", "admin", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, ok := g.AgentFor(tok); !ok || name != "ops" {
+		t.Fatalf("issued token: %q %v", name, ok)
+	}
+	for _, e := range l.Entries() {
+		if strings.Contains(string(e.Data), tok) {
+			t.Fatal("the token itself must not reach the ledger")
+		}
+	}
+	if _, err := g.IssueAgent("Bad Name", "admin", "test"); !errors.Is(err, ErrBadAgentName) {
+		t.Fatalf("bad name: %v", err)
+	}
+
+	// replacing a token stops the old one
+	tok2, _ := g.IssueAgent("ops", "admin", "rotate")
+	if _, ok := g.AgentFor(tok); ok {
+		t.Fatal("old token must stop after a new one is issued")
+	}
+	// survives a restart
+	l.Close()
+	l2, _ := ledger.Open(path)
+	defer l2.Close()
+	pol, _ := policy.Load()
+	g2, _ := New(pol, l2, nil, false)
+	if name, ok := g2.AgentFor(tok2); !ok || name != "ops" {
+		t.Fatal("token must survive a restart")
+	}
+	if err := g2.RevokeAgent("ops", "admin", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := g2.AgentFor(tok2); ok {
+		t.Fatal("revoked token must stop")
+	}
+	if err := g2.RevokeAgent("ops", "admin", "again"); !errors.Is(err, ErrUnknownAgent) {
+		t.Fatalf("revoking twice: %v", err)
+	}
+	if len(g2.Agents()) != 0 {
+		t.Fatal("no agents left")
 	}
 }

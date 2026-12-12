@@ -48,4 +48,14 @@ expect outreach.new "deny/policy"
 
 switch false
 expect experiment.pr "deny/writes_disabled"
+
+# Tokens issued through the admin endpoint work at once and stop when revoked.
+issued=$(curl -fsS "$BASE/admin/agents" -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"name":"e2e-issued","by":"e2e","reason":"e2e"}' | jq -r .token)
+code() { curl -s -o /dev/null -w '%{http_code}' "$BASE/mcp" -H "Authorization: Bearer $1" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'; }
+[ "$(code "$issued")" = 200 ] || { echo "::error::issued token refused"; exit 1; }
+echo "ok  issued agent token → 200"
+curl -fsS -X DELETE "$BASE/admin/agents/e2e-issued?by=e2e&reason=e2e" -H "Authorization: Bearer $ADMIN"
+[ "$(code "$issued")" = 401 ] || { echo "::error::revoked token still accepted"; exit 1; }
+echo "ok  revoked agent token → 401"
 echo "gateway e2e passed"

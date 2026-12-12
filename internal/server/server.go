@@ -2,13 +2,17 @@
 //
 //	GET  /healthz        liveness and readiness
 //	POST /mcp            MCP (JSON-RPC 2.0, streamable HTTP without SSE) for agents
+//	GET  /admin/agents   agents that have a token (names only), for people
+//	POST /admin/agents   issue (or replace) an agent's token; the token is in this answer only
+//	DELETE /admin/agents/{name}  revoke an agent's token
 //	GET  /admin/writes   write switch state, for people
 //	POST /admin/writes   turn the write switch on or off, for people
 //	GET  /admin/settlement  per-experiment money for a KST day (?date=YYYY-MM-DD, default today)
 //	POST /webhooks/polar   Polar order webhooks; the only path exposed to the internet
 //
-// Agents authenticate with a bearer token from AGENT_TOKENS. With no tokens
-// configured every MCP call is refused (fail closed) unless MCP_AUTH_DISABLED
+// Agents authenticate with a bearer token issued through /admin/agents (the
+// ledger keeps only its hash) or, for kind e2e, listed in AGENT_TOKENS. With
+// no tokens every MCP call is refused (fail closed) unless MCP_AUTH_DISABLED
 // is set. The admin endpoints need ADMIN_TOKEN; without it they are off.
 package server
 
@@ -76,6 +80,9 @@ func New(gw *gateway.Gateway, cfg Config) http.Handler {
 	})
 	mux.HandleFunc("POST /webhooks/polar", s.polarWebhook)
 	mux.HandleFunc("GET /admin/settlement", s.adminOnly(s.getSettlement))
+	mux.HandleFunc("GET /admin/agents", s.adminOnly(s.getAgents))
+	mux.HandleFunc("POST /admin/agents", s.adminOnly(s.postAgent))
+	mux.HandleFunc("DELETE /admin/agents/{name}", s.adminOnly(s.deleteAgent))
 	mux.HandleFunc("GET /admin/writes", s.adminOnly(s.getWrites))
 	mux.HandleFunc("POST /admin/writes", s.adminOnly(s.postWrites))
 	return mux
@@ -102,7 +109,7 @@ func (s *Server) agent(r *http.Request) (string, bool) {
 			return name, true
 		}
 	}
-	return "", false
+	return s.gw.AgentFor(tok)
 }
 
 func (s *Server) adminOnly(next http.HandlerFunc) http.HandlerFunc {
@@ -154,4 +161,47 @@ func (s *Server) postWrites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.getWrites(w, r)
+}
+
+func (s *Server) getAgents(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.gw.Agents())
+}
+
+func (s *Server) postAgent(w http.ResponseWriter, r *http.Request) {
+	var body struct{ Name, By, Reason string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil || body.Name == "" || body.By == "" || body.Reason == "" {
+		http.Error(w, `want {"name": "...", "by": "...", "reason": "..."}`, http.StatusBadRequest)
+		return
+	}
+	token, err := s.gw.IssueAgent(body.Name, body.By, body.Reason)
+	if errors.Is(err, gateway.ErrBadAgentName) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		slog.Error("issue agent", "error", err)
+		http.Error(w, "not issued", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, map[string]string{"name": body.Name, "token": token})
+}
+
+func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request) {
+	by, reason := r.URL.Query().Get("by"), r.URL.Query().Get("reason")
+	if by == "" || reason == "" {
+		http.Error(w, "want ?by=...&reason=...", http.StatusBadRequest)
+		return
+	}
+	err := s.gw.RevokeAgent(r.PathValue("name"), by, reason)
+	if errors.Is(err, gateway.ErrUnknownAgent) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		slog.Error("revoke agent", "error", err)
+		http.Error(w, "not revoked", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

@@ -144,6 +144,15 @@ func (n Notifier) ApprovalRequested(d gateway.Decision, req gateway.Request) {
 	n.send("승인 필요: "+req.Action, body)
 }
 
+// AgentChanged tells the owner an agent token was issued or revoked.
+func (n Notifier) AgentChanged(op, name, by, reason string) {
+	title := "에이전트 토큰 발급: " + name
+	if op == "revoke" {
+		title = "에이전트 토큰 폐기: " + name
+	}
+	n.send(title, fmt.Sprintf("변경: %s\n사유: %s", by, reason))
+}
+
 // WritesChanged tells the owner the write switch moved.
 func (n Notifier) WritesChanged(enabled bool, by, reason string) {
 	state := "꺼짐"

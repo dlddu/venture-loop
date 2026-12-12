@@ -101,8 +101,11 @@ func run() error {
 	}
 	if cfg.AuthDisabled {
 		slog.Warn("MCP_AUTH_DISABLED is set: any caller is accepted as anonymous")
-	} else if len(tokens) == 0 {
-		slog.Warn("AGENT_TOKENS is empty: every MCP call is refused")
+	} else {
+		slog.Info("agents", "issued", len(gw.Agents()), "from_env", len(tokens))
+		if len(tokens) == 0 && len(gw.Agents()) == 0 {
+			slog.Warn("no agent has a token yet: every MCP call is refused until one is issued at POST /admin/agents")
+		}
 	}
 	if cfg.AdminToken == "" {
 		slog.Warn("ADMIN_TOKEN is empty: /admin/writes is off")
