@@ -4,8 +4,10 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dlddu/venture-loop/internal/ledger"
+	"github.com/dlddu/venture-loop/internal/settle"
 	"github.com/dlddu/venture-loop/policy"
 )
 
@@ -155,5 +157,45 @@ func TestNotifierHearsApprovalsAndSwitch(t *testing.T) {
 	}
 	if len(n.switches) != 2 || !n.switches[0] || n.switches[1] {
 		t.Fatalf("switches: %v", n.switches)
+	}
+}
+
+func TestDailySettlementOnce(t *testing.T) {
+	g, l, _ := newGateway(t, false)
+	now := time.Date(2026, 12, 13, 4, 0, 0, 0, settle.KST)
+	if ok, err := g.RecordDailySettlement(now); !ok || err != nil {
+		t.Fatalf("first: ok=%v err=%v", ok, err)
+	}
+	if ok, _ := g.RecordDailySettlement(now.Add(time.Hour)); ok {
+		t.Fatal("the same day must not be settled twice")
+	}
+	n := 0
+	for _, e := range l.Entries() {
+		if e.Type == EntrySettlement {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("want 1 settlement entry, got %d", n)
+	}
+}
+
+func TestRecordPaymentIdempotent(t *testing.T) {
+	g, l, path := newGateway(t, false)
+	p := settle.PaymentRecord{WebhookID: "evt_1", Type: "order.paid", Experiment: "exp-a", Currency: "usd", NetAmount: 100}
+	if ok, _ := g.RecordPayment(p); !ok {
+		t.Fatal("first delivery must be recorded")
+	}
+	if ok, _ := g.RecordPayment(p); ok {
+		t.Fatal("a retry must not be recorded")
+	}
+	// after a restart the id is still known
+	l.Close()
+	l2, _ := ledger.Open(path)
+	defer l2.Close()
+	pol, _ := policy.Load()
+	g2, _ := New(pol, l2, nil, false)
+	if ok, _ := g2.RecordPayment(p); ok {
+		t.Fatal("a retry after restart must not be recorded")
 	}
 }

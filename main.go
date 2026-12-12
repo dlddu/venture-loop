@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -84,6 +85,8 @@ func run() error {
 		AuthDisabled: os.Getenv("MCP_AUTH_DISABLED") == "true",
 		AdminToken:   os.Getenv("ADMIN_TOKEN"),
 		Version:      version,
+		// Polar order webhooks. Empty keeps the receiver off (503).
+		PolarWebhookSecret: secretFrom("POLAR_WEBHOOK_SECRET"),
 	}
 	if cfg.AuthDisabled {
 		slog.Warn("MCP_AUTH_DISABLED is set: any caller is accepted as anonymous")
@@ -92,6 +95,9 @@ func run() error {
 	}
 	if cfg.AdminToken == "" {
 		slog.Warn("ADMIN_TOKEN is empty: /admin/writes is off")
+	}
+	if cfg.PolarWebhookSecret() == "" {
+		slog.Warn("POLAR_WEBHOOK_SECRET is empty for now: /webhooks/polar answers 503 until it is set")
 	}
 	st := gw.Status()
 	slog.Info("starting", "version", version, "writes_enabled", st.WritesEnabled, "forced_disabled", st.ForcedDisabled,
@@ -104,6 +110,7 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go settleDaily(ctx, gw)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	select {
@@ -116,4 +123,40 @@ func run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdown)
+}
+
+// settleDaily records yesterday's (KST) settlement once, checking every 15
+// minutes, so a restart or a missed tick only delays it.
+func settleDaily(ctx context.Context, gw *gateway.Gateway) {
+	tick := time.NewTicker(15 * time.Minute)
+	defer tick.Stop()
+	for {
+		if ok, err := gw.RecordDailySettlement(time.Now()); err != nil {
+			slog.Error("daily settlement", "error", err)
+		} else if ok {
+			slog.Info("daily settlement recorded")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// secretFrom returns a getter for a secret that may change while the process
+// runs. <NAME>_FILE (a mounted Secret key, which the kubelet refreshes) wins
+// when it is readable and non-empty; otherwise the <NAME> environment variable.
+func secretFrom(name string) func() string {
+	file, env := os.Getenv(name+"_FILE"), os.Getenv(name)
+	return func() string {
+		if file != "" {
+			if b, err := os.ReadFile(file); err == nil {
+				if v := strings.TrimSpace(string(b)); v != "" {
+					return v
+				}
+			}
+		}
+		return env
+	}
 }

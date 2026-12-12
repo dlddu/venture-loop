@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/dlddu/venture-loop/internal/ledger"
+	"github.com/dlddu/venture-loop/internal/settle"
 	"github.com/dlddu/venture-loop/policy"
 )
 
@@ -84,6 +86,7 @@ type Gateway struct {
 
 	mu            sync.Mutex
 	writesEnabled bool
+	webhooks      map[string]bool // payment webhook ids already in the ledger, filled on first use
 }
 
 type switchEvent struct {
@@ -175,4 +178,62 @@ func (g *Gateway) Handle(req Request) (Decision, error) {
 		g.notifier.ApprovalRequested(d, req)
 	}
 	return d, nil
+}
+
+// Ledger entry type for a daily settlement.
+const EntrySettlement = "settlement"
+
+// RecordPayment writes one order webhook to the ledger. A webhook id seen
+// before (Polar retries until it gets a 2xx) is not written again; recorded
+// says whether this call wrote it.
+func (g *Gateway) RecordPayment(p settle.PaymentRecord) (recorded bool, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.webhooks == nil {
+		g.webhooks = map[string]bool{}
+		for _, e := range g.ledger.Entries() {
+			if e.Type != settle.EntryPayment {
+				continue
+			}
+			var old settle.PaymentRecord
+			if json.Unmarshal(e.Data, &old) == nil {
+				g.webhooks[old.WebhookID] = true
+			}
+		}
+	}
+	if g.webhooks[p.WebhookID] {
+		return false, nil
+	}
+	if _, err := g.ledger.Append(settle.EntryPayment, p); err != nil {
+		return false, err
+	}
+	g.webhooks[p.WebhookID] = true
+	return true, nil
+}
+
+// Settle computes the settlement for [from, to) from the ledger.
+func (g *Gateway) Settle(from, to time.Time) settle.Report {
+	return settle.Compute(g.ledger.Entries(), from, to)
+}
+
+// RecordDailySettlement writes the settlement of the KST day before now, once.
+// It returns false when that day is already recorded.
+func (g *Gateway) RecordDailySettlement(now time.Time) (bool, error) {
+	from, to := settle.Day(now.In(settle.KST).AddDate(0, 0, -1))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	entries := g.ledger.Entries()
+	for _, e := range entries {
+		if e.Type != EntrySettlement {
+			continue
+		}
+		var r settle.Report
+		if json.Unmarshal(e.Data, &r) == nil && r.From.Equal(from) {
+			return false, nil
+		}
+	}
+	if _, err := g.ledger.Append(EntrySettlement, settle.Compute(entries, from, to)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
