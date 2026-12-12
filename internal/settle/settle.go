@@ -21,12 +21,16 @@ const (
 	EntryCost    = "cost"
 )
 
-// Fee estimate for Polar: 4% + 40 minor units per paid order, on the total
+// Fee for Polar. Settlement uses the fee Polar reports on the order
+// (platform_fee_amount). Only when Polar reports none, or reports it in another
+// currency, it falls back to this estimate on the total the customer paid:
+// the Starter plan rate, 5% + 50 minor units (polar.sh pricing, 2026-11).
+// Extra card and payout fees are not in either and show up in payouts.
 // the customer paid. The real fee shows up in Polar's payouts; this keeps net
 // profit honest until payouts are reconciled.
 const (
-	FeeBasisPoints = 400
-	FeeFixedMinor  = 40
+	FeeBasisPoints = 500
+	FeeFixedMinor  = 50
 )
 
 // PaymentRecord is what the gateway writes for each order webhook.
@@ -43,6 +47,8 @@ type PaymentRecord struct {
 	BillingReason  string `json:"billing_reason,omitempty"`
 	ProductID      string `json:"product_id,omitempty"`
 	ProductName    string `json:"product_name,omitempty"`
+	PlatformFee    int64  `json:"platform_fee,omitempty"`
+	PlatformFeeCur string `json:"platform_fee_currency,omitempty"`
 }
 
 // CostRecord is a cost charged to an experiment (cluster share, AI API, card).
@@ -56,14 +62,17 @@ type CostRecord struct {
 
 // Line is one experiment in one currency. Amounts are in minor units.
 type Line struct {
-	Experiment  string `json:"experiment"`
-	Currency    string `json:"currency"`
-	Orders      int    `json:"orders"`
-	Revenue     int64  `json:"revenue"`
-	Refunds     int64  `json:"refunds"`
-	FeeEstimate int64  `json:"fee_estimate"`
-	Costs       int64  `json:"costs"`
-	NetProfit   int64  `json:"net_profit"`
+	Experiment string `json:"experiment"`
+	Currency   string `json:"currency"`
+	Orders     int    `json:"orders"`
+	Revenue    int64  `json:"revenue"`
+	Refunds    int64  `json:"refunds"`
+	Fees       int64  `json:"fees"`
+	// FeesEstimated counts the paid orders whose fee was estimated because
+	// Polar did not report one; 0 means Fees is Polar's own figure.
+	FeesEstimated int   `json:"fees_estimated"`
+	Costs         int64 `json:"costs"`
+	NetProfit     int64 `json:"net_profit"`
 }
 
 // Report is a settlement over [From, To).
@@ -110,7 +119,12 @@ func Compute(entries []ledger.Entry, from, to time.Time) Report {
 			if p.Type == "order.paid" {
 				l.Orders++
 				l.Revenue += p.NetAmount
-				l.FeeEstimate += p.TotalAmount*FeeBasisPoints/10000 + FeeFixedMinor
+				if p.PlatformFee > 0 && (p.PlatformFeeCur == "" || strings.EqualFold(p.PlatformFeeCur, l.Currency)) {
+					l.Fees += p.PlatformFee
+				} else {
+					l.Fees += p.TotalAmount*FeeBasisPoints/10000 + FeeFixedMinor
+					l.FeesEstimated++
+				}
 			}
 			if p.RefundedAmount > 0 {
 				rk := refundKey{p.OrderID, key{l.Experiment, l.Currency}}
@@ -132,7 +146,7 @@ func Compute(entries []ledger.Entry, from, to time.Time) Report {
 
 	out := Report{From: from, To: to, Lines: []Line{}}
 	for _, l := range lines {
-		l.NetProfit = l.Revenue - l.Refunds - l.FeeEstimate - l.Costs
+		l.NetProfit = l.Revenue - l.Refunds - l.Fees - l.Costs
 		out.Lines = append(out.Lines, *l)
 	}
 	sort.Slice(out.Lines, func(i, j int) bool {
