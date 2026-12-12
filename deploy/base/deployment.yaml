@@ -40,6 +40,11 @@ spec:
             - secretRef:
                 name: venture-loop
                 optional: true
+            # POLAR_ACCESS_TOKEN, POLAR_WEBHOOK_SECRET (flux-cd-apps ExternalSecret ← SSM /flux-cd/venture-loop/polar).
+            # 없으면 웹훅 수신기는 503 으로 꺼져 있다.
+            - secretRef:
+                name: venture-loop-polar
+                optional: true
           ports:
             - name: http
               containerPort: 8080

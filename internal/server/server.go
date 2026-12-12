@@ -4,6 +4,8 @@
 //	POST /mcp            MCP (JSON-RPC 2.0, streamable HTTP without SSE) for agents
 //	GET  /admin/writes   write switch state, for people
 //	POST /admin/writes   turn the write switch on or off, for people
+//	GET  /admin/settlement  per-experiment money for a KST day (?date=YYYY-MM-DD, default today)
+//	POST /webhooks/polar   Polar order webhooks; the only path exposed to the internet
 //
 // Agents authenticate with a bearer token from AGENT_TOKENS. With no tokens
 // configured every MCP call is refused (fail closed) unless MCP_AUTH_DISABLED
@@ -30,6 +32,9 @@ type Config struct {
 	// AdminToken guards /admin/writes. Empty turns the endpoint off.
 	AdminToken string
 	Version    string
+	// PolarWebhookSecret verifies POST /webhooks/polar. Empty turns the
+	// endpoint off (503), so an unconfigured receiver never records anything.
+	PolarWebhookSecret string
 }
 
 // ParseAgentTokens reads "name=token,name2=token2".
@@ -67,6 +72,8 @@ func New(gw *gateway.Gateway, cfg Config) http.Handler {
 		w.Header().Set("Allow", "POST")
 		http.Error(w, "this server does not open SSE streams", http.StatusMethodNotAllowed)
 	})
+	mux.HandleFunc("POST /webhooks/polar", s.polarWebhook)
+	mux.HandleFunc("GET /admin/settlement", s.adminOnly(s.getSettlement))
 	mux.HandleFunc("GET /admin/writes", s.adminOnly(s.getWrites))
 	mux.HandleFunc("POST /admin/writes", s.adminOnly(s.postWrites))
 	return mux

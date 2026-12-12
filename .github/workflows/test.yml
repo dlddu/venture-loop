@@ -93,14 +93,16 @@ jobs:
           curl -fsS --retry 15 --retry-delay 2 --retry-all-errors \
             "http://127.0.0.1:18080/healthz"
 
-      # 쓰기 스위치를 끄면 모든 쓰기 행동이 거부되는지(1단계 완료 기준)를 배포된 이미지로 확인한다.
-      - name: Gateway — write switch and policy
+      # 쓰기 스위치를 끄면 모든 쓰기 행동이 거부되는지(1단계 완료 기준), 서명된 결제 웹훅이 장부에 한 번만
+      # 들어가고 정산에 순이익이 잡히는지(2단계 완료 기준)를 배포된 이미지로 확인한다.
+      - name: Gateway — write switch, policy, payments
         run: |
           set -euo pipefail
           kubectl port-forward svc/venture-loop 18080:80 >/tmp/pf2.log 2>&1 &
           trap 'kill %1 2>/dev/null || true' EXIT
           curl -fsS --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:18080/healthz >/dev/null
           BASE=http://127.0.0.1:18080 scripts/e2e-gateway.sh
+          BASE=http://127.0.0.1:18080 scripts/e2e-payments.sh
 
       # 장부 사본 CronJob 을 한 번 돌린다. kind 에는 AWS 가 없으므로 장부가 빈 경로(업로드 생략)까지만
       # 본다: 게이트웨이 이미지의 snapshot 단계, 비루트로 도는 aws-cli 이미지(arm64 pull 포함), Job 배선.

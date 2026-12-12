@@ -26,4 +26,7 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: {name: ADMIN_TOKEN, value: "e2e-admin-token-0123456789"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: POLAR_WEBHOOK_SECRET, value: "whsec_ZTJlLXdlYmhvb2sta2V5LTAxMjM0NTY3ODk="}
 # (CI 가 여기에 images: 를 덧붙인다 — 이 줄 아래에 다른 키를 두지 말 것)
