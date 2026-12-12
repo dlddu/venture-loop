@@ -74,19 +74,23 @@ func Verify(secret string, h http.Header, body []byte, now time.Time) (string, e
 // Order is the part of Polar's Order object the ledger keeps. Amounts are in
 // the currency's minor unit (cents).
 type Order struct {
-	ID             string         `json:"id"`
-	CreatedAt      time.Time      `json:"created_at"`
-	Currency       string         `json:"currency"`
-	SubtotalAmount int64          `json:"subtotal_amount"`
-	DiscountAmount int64          `json:"discount_amount"`
-	NetAmount      int64          `json:"net_amount"`
-	TaxAmount      int64          `json:"tax_amount"`
-	TotalAmount    int64          `json:"total_amount"`
-	RefundedAmount int64          `json:"refunded_amount"`
-	BillingReason  string         `json:"billing_reason"`
-	ProductID      string         `json:"product_id"`
-	Metadata       map[string]any `json:"metadata"`
-	Product        *struct {
+	ID             string    `json:"id"`
+	CreatedAt      time.Time `json:"created_at"`
+	Currency       string    `json:"currency"`
+	SubtotalAmount int64     `json:"subtotal_amount"`
+	DiscountAmount int64     `json:"discount_amount"`
+	NetAmount      int64     `json:"net_amount"`
+	TaxAmount      int64     `json:"tax_amount"`
+	TotalAmount    int64     `json:"total_amount"`
+	RefundedAmount int64     `json:"refunded_amount"`
+	// Polar's own fee on this order (API version 2026-10). Zero or absent
+	// when Polar has not reported it; settlement then estimates the fee.
+	PlatformFeeAmount   int64          `json:"platform_fee_amount"`
+	PlatformFeeCurrency string         `json:"platform_fee_currency"`
+	BillingReason       string         `json:"billing_reason"`
+	ProductID           string         `json:"product_id"`
+	Metadata            map[string]any `json:"metadata"`
+	Product             *struct {
 		Name     string         `json:"name"`
 		Metadata map[string]any `json:"metadata"`
 	} `json:"product"`

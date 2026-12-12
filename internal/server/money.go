@@ -47,6 +47,7 @@ func (s *Server) polarWebhook(w http.ResponseWriter, r *http.Request) {
 		WebhookID: id, Type: evt.Type, OrderID: o.ID, Experiment: o.Experiment(), Currency: o.Currency,
 		NetAmount: o.NetAmount, TotalAmount: o.TotalAmount, TaxAmount: o.TaxAmount, RefundedAmount: o.RefundedAmount,
 		BillingReason: o.BillingReason, ProductID: o.ProductID,
+		PlatformFee: o.PlatformFeeAmount, PlatformFeeCur: o.PlatformFeeCurrency,
 	}
 	if o.Product != nil {
 		rec.ProductName = o.Product.Name

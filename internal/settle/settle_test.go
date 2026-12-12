@@ -17,13 +17,14 @@ func TestCompute(t *testing.T) {
 	from, to := Day(time.Date(2026, 12, 12, 10, 0, 0, 0, KST))
 	in := from.Add(time.Hour)
 	entries := []ledger.Entry{
-		entry(in, EntryPayment, PaymentRecord{Type: "order.paid", OrderID: "o1", Experiment: "exp-a", Currency: "USD", NetAmount: 1000, TotalAmount: 1100}),
+		// Polar reported its fee: used as is
+		entry(in, EntryPayment, PaymentRecord{Type: "order.paid", OrderID: "o1", Experiment: "exp-a", Currency: "USD", NetAmount: 1000, TotalAmount: 1100, PlatformFee: 95, PlatformFeeCur: "usd"}),
 		entry(in, EntryPayment, PaymentRecord{Type: "order.paid", OrderID: "o2", Experiment: "exp-a", Currency: "usd", NetAmount: 500, TotalAmount: 500}),
 		// two refund events for o1, Polar sends the running total
 		entry(in, EntryPayment, PaymentRecord{Type: "order.refunded", OrderID: "o1", Experiment: "exp-a", Currency: "usd", RefundedAmount: 300}),
 		entry(in, EntryPayment, PaymentRecord{Type: "order.refunded", OrderID: "o1", Experiment: "exp-a", Currency: "usd", RefundedAmount: 500}),
 		entry(in, EntryCost, CostRecord{Experiment: "exp-a", Currency: "usd", Amount: 120, Kind: "ai_api"}),
-		entry(in, EntryPayment, PaymentRecord{Type: "order.paid", OrderID: "o3", Experiment: "exp-b", Currency: "usd", NetAmount: 900, TotalAmount: 900}),
+		entry(in, EntryPayment, PaymentRecord{Type: "order.paid", OrderID: "o3", Experiment: "exp-b", Currency: "usd", NetAmount: 900, TotalAmount: 900, PlatformFee: 70, PlatformFeeCur: "eur"}),
 		// outside the day
 		entry(to.Add(time.Minute), EntryPayment, PaymentRecord{Type: "order.paid", OrderID: "o4", Experiment: "exp-a", Currency: "usd", NetAmount: 9999, TotalAmount: 9999}),
 		entry(in, "action_request", map[string]string{"action": "x"}),
@@ -33,12 +34,13 @@ func TestCompute(t *testing.T) {
 		t.Fatalf("lines: %+v", r.Lines)
 	}
 	a := r.Lines[0]
-	// fee: 1100*4% + 40 = 84, 500*4% + 40 = 60
-	want := Line{Experiment: "exp-a", Currency: "usd", Orders: 2, Revenue: 1500, Refunds: 500, FeeEstimate: 144, Costs: 120, NetProfit: 1500 - 500 - 144 - 120}
+	// fees: o1 reported 95; o2 estimated 500*5% + 50 = 75
+	want := Line{Experiment: "exp-a", Currency: "usd", Orders: 2, Revenue: 1500, Refunds: 500, Fees: 170, FeesEstimated: 1, Costs: 120, NetProfit: 1500 - 500 - 170 - 120}
 	if a != want {
 		t.Fatalf("exp-a:\n got %+v\nwant %+v", a, want)
 	}
-	if b := r.Lines[1]; b.Experiment != "exp-b" || b.NetProfit != 900-(36+40) {
+	// a fee in another currency can't be used: estimated, 900*5% + 50 = 95
+	if b := r.Lines[1]; b.Experiment != "exp-b" || b.Fees != 95 || b.FeesEstimated != 1 || b.NetProfit != 900-95 {
 		t.Fatalf("exp-b: %+v", b)
 	}
 }

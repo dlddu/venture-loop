@@ -35,7 +35,7 @@ func postWebhook(t *testing.T, url, id, body string, at time.Time) int {
 func TestPolarWebhookToSettlement(t *testing.T) {
 	srv, _ := newServer(t, Config{AdminToken: adminToken, PolarWebhookSecret: func() string { return webhookSecret }})
 	at := time.Now()
-	paid := `{"type":"order.paid","data":{"id":"o1","currency":"usd","net_amount":1000,"total_amount":1000,"product":{"name":"p","metadata":{"experiment":"exp-a"}}}}`
+	paid := `{"type":"order.paid","data":{"id":"o1","currency":"usd","net_amount":1000,"total_amount":1000,"platform_fee_amount":90,"platform_fee_currency":"usd","product":{"name":"p","metadata":{"experiment":"exp-a"}}}}`
 
 	if c := postWebhook(t, srv.URL, "evt_1", paid, at); c != http.StatusOK {
 		t.Fatalf("paid: %d", c)
@@ -63,7 +63,7 @@ func TestPolarWebhookToSettlement(t *testing.T) {
 		} `json:"lines"`
 	}
 	json.NewDecoder(resp.Body).Decode(&rep)
-	if len(rep.Lines) != 1 || rep.Lines[0].Experiment != "exp-a" || rep.Lines[0].Orders != 1 || rep.Lines[0].Revenue != 1000 || rep.Lines[0].NetProfit != 1000-80 {
+	if len(rep.Lines) != 1 || rep.Lines[0].Experiment != "exp-a" || rep.Lines[0].Orders != 1 || rep.Lines[0].Revenue != 1000 || rep.Lines[0].NetProfit != 1000-90 {
 		t.Fatalf("settlement: %+v", rep.Lines)
 	}
 }

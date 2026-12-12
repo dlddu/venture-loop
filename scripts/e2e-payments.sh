@@ -21,13 +21,13 @@ expect() { # expect <name> <want> <got>
   echo "ok  $1 → $3"
 }
 
-paid='{"type":"order.paid","data":{"id":"e2e-order-1","currency":"usd","net_amount":1000,"total_amount":1000,"product":{"name":"e2e","metadata":{"experiment":"e2e-exp"}}}}'
+paid='{"type":"order.paid","data":{"id":"e2e-order-1","currency":"usd","net_amount":1000,"total_amount":1000,"platform_fee_amount":90,"platform_fee_currency":"usd","product":{"name":"e2e","metadata":{"experiment":"e2e-exp"}}}}'
 expect "signed order.paid" 200 "$(post evt_e2e_1 "$paid" "$KEY")"
 expect "retry of the same webhook" 200 "$(post evt_e2e_1 "$paid" "$KEY")"
 expect "wrong signature" 401 "$(post evt_e2e_2 "$paid" wrong-key)"
 
 line=$(curl -fsS "$BASE/admin/settlement" -H "Authorization: Bearer $ADMIN" \
-  | jq -c '.lines[] | select(.experiment == "e2e-exp") | {orders, revenue, fee_estimate, net_profit}')
-# fee: 1000 × 4% + 40 = 80
-expect "settlement" '{"orders":1,"revenue":1000,"fee_estimate":80,"net_profit":920}' "$line"
+  | jq -c '.lines[] | select(.experiment == "e2e-exp") | {orders, revenue, fees, fees_estimated, net_profit}')
+# Polar reported its fee (90), so nothing is estimated
+expect "settlement" '{"orders":1,"revenue":1000,"fees":90,"fees_estimated":0,"net_profit":910}' "$line"
 echo "payments e2e passed"
