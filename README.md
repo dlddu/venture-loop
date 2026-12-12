@@ -28,3 +28,8 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
 - 결제 수신(`POST /webhooks/polar`): Polar 주문 웹훅(`order.paid`, `order.refunded`)을 Standard Webhooks 서명(5분 허용)으로 검증한 뒤 장부에 `payment_event`로 남긴다. 같은 `webhook-id`의 재전송은 한 번만 센다. `POLAR_WEBHOOK_SECRET`이 비어 있으면 503으로 꺼져 있다. 인터넷에 열리는 유일한 경로다.
 - 실험 귀속: 주문 또는 상품 메타데이터의 `experiment` 값. 없으면 `unassigned`.
 - 정산(`internal/settle`): 실험·통화별로 매출(할인 후·세금 전 `net_amount`), 환불, Polar 수수료(주문의 `platform_fee_amount`, 없으면 결제액 5% + 50¢로 추정하고 `fees_estimated`에 건수를 센다), 비용(`cost` 항목), 순이익을 장부만으로 계산한다. 매일 전날(KST) 정산을 장부에 `settlement`로 한 번 남기고, `GET /admin/settlement?date=YYYY-MM-DD`(ADMIN_TOKEN)로 아무 날이나 볼 수 있다. 금액은 최소 단위(센트)다.
+
+## 구성 (3단계: 실행)
+
+- 승인 후 실행: 정책이 사람에게 보내는 요청(예: 50달러 초과 상품)은 PocketAide 승인으로 열린다. 게이트웨이가 15초마다 답을 확인하고, 승인되면 그때의 쓰기 스위치·정책 거부·한도로 다시 확인한 뒤 실행한다. PocketAide 가 자동 응답으로 바로 승인한 경우는 장부에 `pocket-aide (auto)` 로 남는다. PocketAide 가 없을 때는 `GET/POST /admin/approvals`로 사람이 답한다.
+- `experiment.pause`: 실험의 Flux Kustomization 을 멈추고(Flux 가 되돌리지 않게) 그 네임스페이스의 Deployment 를 모두 0 으로 줄인다. 안전 행동이라 쓰기 스위치가 꺼져 있어도 허용된다. 다시 켜는 것은 사람이 한다. 권한은 실험 플랫폼이 실험 네임스페이스마다 이 서비스 계정에 준다.

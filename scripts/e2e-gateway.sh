@@ -11,7 +11,7 @@ ADMIN="e2e-admin-token-0123456789"
 
 call() { # call <action> → prints "verdict/reason"
   curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' \
-    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"request_action\",\"arguments\":{\"action\":\"$1\",\"reason\":\"e2e\"}}}" \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"request_action\",\"arguments\":{\"action\":\"$1\",\"experiment\":\"e2e\",\"reason\":\"e2e\"}}}" \
     | jq -r '.result.structuredContent | "\(.verdict)/\(.reason)"'
 }
 
@@ -48,6 +48,13 @@ expect outreach.new "deny/policy"
 
 switch false
 expect experiment.pr "deny/writes_disabled"
+
+# A request the policy sends to a person waits at /admin/approvals until someone answers.
+pending=$(curl -fsS "$BASE/admin/approvals" -H "Authorization: Bearer $ADMIN" | jq -r '[.[] | select(.request.action == "experiment.delete")][0].id')
+[ -n "$pending" ] && [ "$pending" != null ] || { echo "::error::experiment.delete is not waiting for a person"; exit 1; }
+answer=$(curl -fsS "$BASE/admin/approvals/$pending" -H "Authorization: Bearer $ADMIN" -d '{"approve":false,"by":"e2e","reason":"e2e"}' | jq -r '"\(.verdict)/\(.outcome)"')
+[ "$answer" = "deny/refused" ] || { echo "::error::rejecting an approval: want deny/refused, got $answer"; exit 1; }
+echo "ok  approval rejected by a person → $answer"
 
 # Tokens issued through the admin endpoint work at once and stop when revoked.
 issued=$(curl -fsS "$BASE/admin/agents" -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \

@@ -5,6 +5,8 @@
 //	GET  /admin/agents   agents that have a token (names only), for people
 //	POST /admin/agents   issue (or replace) an agent's token; the token is in this answer only
 //	DELETE /admin/agents/{name}  revoke an agent's token
+//	GET  /admin/approvals  requests waiting for a person
+//	POST /admin/approvals/{id}  a person's answer: {"approve": bool, "by", "reason"}
 //	GET  /admin/writes   write switch state, for people
 //	POST /admin/writes   turn the write switch on or off, for people
 //	GET  /admin/settlement  per-experiment money for a KST day (?date=YYYY-MM-DD, default today)
@@ -22,6 +24,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/dlddu/venture-loop/internal/gateway"
@@ -83,6 +86,8 @@ func New(gw *gateway.Gateway, cfg Config) http.Handler {
 	mux.HandleFunc("GET /admin/agents", s.adminOnly(s.getAgents))
 	mux.HandleFunc("POST /admin/agents", s.adminOnly(s.postAgent))
 	mux.HandleFunc("DELETE /admin/agents/{name}", s.adminOnly(s.deleteAgent))
+	mux.HandleFunc("GET /admin/approvals", s.adminOnly(s.getApprovals))
+	mux.HandleFunc("POST /admin/approvals/{id}", s.adminOnly(s.postApproval))
 	mux.HandleFunc("GET /admin/writes", s.adminOnly(s.getWrites))
 	mux.HandleFunc("POST /admin/writes", s.adminOnly(s.postWrites))
 	return mux
@@ -204,4 +209,32 @@ func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) getApprovals(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.gw.Pending())
+}
+
+func (s *Server) postApproval(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var body struct {
+		Approve *bool  `json:"approve"`
+		By      string `json:"by"`
+		Reason  string `json:"reason"`
+	}
+	if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body) != nil || body.Approve == nil || body.By == "" {
+		http.Error(w, `want /admin/approvals/<id> with {"approve": bool, "by": "...", "reason": "..."}`, http.StatusBadRequest)
+		return
+	}
+	d, err := s.gw.DecideApproval(id, *body.Approve, body.By, body.Reason)
+	if errors.Is(err, gateway.ErrNotPending) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		slog.Error("decide approval", "error", err)
+		http.Error(w, "not decided", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
 }

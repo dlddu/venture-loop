@@ -129,6 +129,7 @@ type Gateway struct {
 	webhooks      map[string]bool // payment webhook ids already in the ledger, filled on first use
 	executors     map[string]Executor
 	agents        map[string]agent // agent name → token hash, replayed from the ledger
+	approver      Approver
 }
 
 // Register makes action run ex when allowed. Call before serving.
@@ -264,34 +265,21 @@ func (g *Gateway) Handle(req Request) (Decision, error) {
 		return Decision{}, fmt.Errorf("gateway: not recorded, refusing: %w", err)
 	}
 	d := Decision{ID: e.Seq, Action: req.Action, Verdict: verdict, Reason: reason, Outcome: outcome, Detail: detail}
-	if verdict == VerdictApproval && g.notifier != nil {
-		g.notifier.ApprovalRequested(d, req)
+	if verdict == VerdictApproval {
+		// PocketAide's approval pushes by itself; a plain push only when it
+		// is not there to ask. Either way a person can decide at /admin/approvals.
+		asked, final := g.askApprover(d, req)
+		if !asked && g.notifier != nil {
+			g.notifier.ApprovalRequested(d, req)
+		}
+		if final != nil {
+			return *final, nil
+		}
 	}
 	if outcome != OutcomeExecuting {
 		return d, nil
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), ExecuteTimeout)
-	defer cancel()
-	res, execErr := ex.Execute(ctx, d.ID, req)
-	r := ActionResult{RequestID: d.ID, Action: req.Action, Experiment: req.Experiment, OK: execErr == nil, Result: res}
-	if execErr != nil {
-		r.Error = execErr.Error()
-	}
-	g.mu.Lock()
-	_, err = g.ledger.Append(EntryActionResult, r)
-	g.mu.Unlock()
-	if err != nil {
-		// The action happened but its result is not in the ledger. Say so
-		// loudly; the request line already shows it was allowed.
-		slog.Error("action result not recorded", "request", d.ID, "action", req.Action, "error", err)
-	}
-	if execErr != nil {
-		d.Outcome, d.Detail = OutcomeFailed, execErr.Error()
-		return d, nil
-	}
-	d.Outcome, d.Result = OutcomeDone, res
-	return d, nil
+	return g.execute(d, ex, req), nil
 }
 
 // Ledger entry type for a daily settlement.

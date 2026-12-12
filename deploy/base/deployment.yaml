@@ -13,7 +13,10 @@ spec:
   template:
     spec:
       serviceAccountName: venture-loop
-      automountServiceAccountToken: false
+      # experiment.pause 가 쿠버네티스 API 를 부른다. 이 서비스 계정의 권한은 실험 플랫폼
+      # (venture-experiments)이 실험 네임스페이스마다 주는 것뿐이다: 그 실험의 Flux 정지와
+      # Deployment 0 으로 줄이기.
+      automountServiceAccountToken: true
       securityContext:
         seccompProfile:
           type: RuntimeDefault
