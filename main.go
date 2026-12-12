@@ -17,6 +17,7 @@ import (
 
 	"github.com/dlddu/venture-loop/internal/approvals"
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/github"
 	"github.com/dlddu/venture-loop/internal/kube"
 	"github.com/dlddu/venture-loop/internal/ledger"
 	"github.com/dlddu/venture-loop/internal/notify"
@@ -98,6 +99,16 @@ func run() error {
 	} else {
 		kube.Register(gw, kc)
 	}
+	// experiment.pr: the GitHub App writes only under experiments/<name>/ of
+	// the experiments repo; that repo's checks decide whether it merges.
+	ghApp := &github.App{
+		AppID: secretFrom("GITHUB_APP_ID"), InstallationID: secretFrom("GITHUB_APP_INSTALLATION_ID"),
+		PrivateKey: secretFrom("GITHUB_APP_PRIVATE_KEY"),
+		Repo:       envOr("EXPERIMENTS_REPO", "dlddu/venture-experiments"),
+		HTTP:       &http.Client{Timeout: 20 * time.Second},
+	}
+	github.Register(gw, ghApp)
+	slog.Info("experiment.pr", "repo", ghApp.Repo, "app_configured", ghApp.Configured())
 	polar.Register(gw, &polar.Client{BaseURL: polarURL, Token: polarToken, HTTP: &http.Client{Timeout: 20 * time.Second}}, polar.LoadProducts(gw.Results()))
 	slog.Info("polar actions", "api", polarURL, "token_configured", polarToken() != "")
 
@@ -181,6 +192,14 @@ func settleDaily(ctx context.Context, gw *gateway.Gateway) {
 		case <-tick.C:
 		}
 	}
+}
+
+// envOr returns the environment variable, or def when it is empty.
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
 }
 
 // secretFrom returns a getter for a secret that may change while the process
