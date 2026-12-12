@@ -42,7 +42,9 @@ for a in $writes; do expect "$a" "deny/writes_disabled"; done
 expect experiment.pause "allow/policy"
 
 switch true
-expect experiment.pr "allow/policy"
+expect experiment.create "allow/policy"
+# experiment.pr checks its params before anything else: a call without files is refused.
+expect experiment.pr "deny/invalid_params"
 expect experiment.delete "approval/policy"
 expect outreach.new "deny/policy"
 

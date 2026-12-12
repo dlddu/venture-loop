@@ -47,6 +47,16 @@ spec:
             # 샌드박스. 실제 판매로 바꾸는 것은 사람이 머지하는 방향 결정이다.
             - name: POLAR_API_URL
               value: https://sandbox-api.polar.sh
+            # experiment.pr 이 쓰는 GitHub App(같은 이름의 Secret 을 파일로). 토큰은 실험 레포 하나,
+            # contents·pull_requests 쓰기로 좁혀 발급하고, 파일은 experiments/<실험>/ 아래만 쓴다.
+            - name: GITHUB_APP_ID_FILE
+              value: /var/run/secrets/github-app/GITHUB_APP_ID
+            - name: GITHUB_APP_INSTALLATION_ID_FILE
+              value: /var/run/secrets/github-app/GITHUB_APP_INSTALLATION_ID
+            - name: GITHUB_APP_PRIVATE_KEY_FILE
+              value: /var/run/secrets/github-app/GITHUB_APP_PRIVATE_KEY
+            - name: EXPERIMENTS_REPO
+              value: dlddu/venture-experiments
             # 금액 한도를 넘은 요청(예: 50달러 초과 상품)을 사람이 답하는 페이지. 이 포트는 Authelia 뒤의
             # IngressRoute(flux-cd-apps)로만 열리고, 네트워크 정책이 Traefik 말고는 들이지 않는다.
             - name: APPROVALS_LISTEN_ADDR
@@ -95,6 +105,9 @@ spec:
             - name: polar
               mountPath: /var/run/secrets/polar
               readOnly: true
+            - name: github-app
+              mountPath: /var/run/secrets/github-app
+              readOnly: true
       # emptyDir 는 seam 이다: overlays/prod 가 PVC 로 바꾸고, e2e 는 그대로 둔다.
       # 인덱스 0 을 overlays/prod 의 patch 가 잡고 있으니 볼륨 순서를 바꾸면 함께 고칠 것.
       volumes:
@@ -114,4 +127,10 @@ spec:
         - name: polar
           secret:
             secretName: venture-loop-polar
+            optional: true
+        # GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY — flux-cd-apps ExternalSecret
+        # ← SSM /flux-cd/venture-loop/github-app. optional: 없으면 experiment.pr 만 실패한다.
+        - name: github-app
+          secret:
+            secretName: venture-loop-github-app
             optional: true
