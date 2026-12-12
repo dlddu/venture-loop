@@ -1,0 +1,20 @@
+# 승인 페이지 포트(8081)는 Traefik 만 들어온다. 그 앞에 Authelia(forward-auth)가 있어
+# Remote-User 를 붙인다. 클러스터 안의 다른 파드(에이전트 등)는 이 포트에 닿지 못해 사람인 척할 수 없다.
+# MCP·관리·웹훅(8080)은 지금처럼 열어 둔다(인증은 앱이 한다).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: venture-loop
+spec:
+  podSelector:
+    matchLabels: {}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8081

@@ -268,6 +268,14 @@ func (g *Gateway) Handle(req Request) (Decision, error) {
 	if verdict == VerdictApproval {
 		// PocketAide's approval pushes by itself; a plain push only when it
 		// is not there to ask. Either way a person can decide at /admin/approvals.
+		if ownRoute(reason) {
+			// Money over a limit: venture-loop's own page, a push that links to it.
+			g.queueOwn(d)
+			if g.notifier != nil {
+				g.notifier.ApprovalRequested(d, req)
+			}
+			return d, nil
+		}
 		asked, final := g.askApprover(d, req)
 		if !asked && g.notifier != nil {
 			g.notifier.ApprovalRequested(d, req)

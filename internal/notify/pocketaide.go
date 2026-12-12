@@ -113,6 +113,9 @@ func (p *PocketAide) Send(ctx context.Context, title, body string) (int, error) 
 // outcome is logged.
 type Notifier struct {
 	Client *PocketAide
+	// ApprovalsURL is venture-loop's own approval page; a push about a
+	// waiting request links to it.
+	ApprovalsURL string
 }
 
 func (n Notifier) send(title, body string) {
@@ -142,6 +145,9 @@ func (n Notifier) ApprovalRequested(d gateway.Decision, req gateway.Request) {
 		body += fmt.Sprintf(" · 금액 %d", req.Amount)
 	}
 	body += "\n사유: " + req.Reason
+	if n.ApprovalsURL != "" {
+		body += "\n승인: " + n.ApprovalsURL
+	}
 	n.send("승인 필요: "+req.Action, body)
 }
 

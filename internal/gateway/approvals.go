@@ -37,10 +37,20 @@ type Approver interface {
 	Status(ctx context.Context, id string) (string, error)
 }
 
+// Where a waiting request is answered.
+const (
+	// RouteOwn: venture-loop's own approval page (behind the owner's login).
+	// Money over a limit goes here, never to an approver with automatic answers.
+	RouteOwn = "venture-loop"
+	// RoutePocketAide: PocketAide's general approvals.
+	RoutePocketAide = "pocket-aide"
+)
+
 type approvalRequested struct {
 	RequestID int64  `json:"request_id"`
-	Ticket    string `json:"ticket"`
-	Status    string `json:"status"`
+	Route     string `json:"route,omitempty"`
+	Ticket    string `json:"ticket,omitempty"`
+	Status    string `json:"status,omitempty"`
 }
 
 type approvalDecided struct {
@@ -56,6 +66,7 @@ type Pending struct {
 	Time    time.Time `json:"time"`
 	Request Request   `json:"request"`
 	Rule    string    `json:"rule"`
+	Route   string    `json:"route,omitempty"`
 	Ticket  string    `json:"ticket,omitempty"`
 }
 
@@ -64,6 +75,21 @@ var ErrNotPending = errors.New("gateway: no such request waiting for a person")
 
 // SetApprover makes approval requests go to a.
 func (g *Gateway) SetApprover(a Approver) { g.approver = a }
+
+// ownRoute says which waiting requests venture-loop's own page answers: an
+// amount over the action's approval limit (a price, a spend). Those must be
+// seen by a person, so they never go to an approver that may answer by itself.
+func ownRoute(rule string) bool { return rule == ReasonOverApproval }
+
+// queueOwn records that a request waits on venture-loop's own approval page.
+func (g *Gateway) queueOwn(d Decision) {
+	g.mu.Lock()
+	_, err := g.ledger.Append(EntryApprovalRequested, approvalRequested{RequestID: d.ID, Route: RouteOwn})
+	g.mu.Unlock()
+	if err != nil {
+		slog.Error("approval route not recorded", "request", d.ID, "error", err)
+	}
+}
 
 // pendingLocked lists waiting requests; callers hold g.mu.
 func (g *Gateway) pendingLocked() map[int64]*Pending {
@@ -79,6 +105,7 @@ func (g *Gateway) pendingLocked() map[int64]*Pending {
 			var a approvalRequested
 			if json.Unmarshal(e.Data, &a) == nil && out[a.RequestID] != nil {
 				out[a.RequestID].Ticket = a.Ticket
+				out[a.RequestID].Route = a.Route
 			}
 		case EntryApprovalDecided:
 			var a approvalDecided
@@ -119,7 +146,7 @@ func (g *Gateway) askApprover(d Decision, req Request) (asked bool, final *Decis
 		return false, nil
 	}
 	g.mu.Lock()
-	_, err = g.ledger.Append(EntryApprovalRequested, approvalRequested{RequestID: d.ID, Ticket: ticket, Status: status})
+	_, err = g.ledger.Append(EntryApprovalRequested, approvalRequested{RequestID: d.ID, Route: RoutePocketAide, Ticket: ticket, Status: status})
 	g.mu.Unlock()
 	if err != nil {
 		slog.Error("approval request not recorded", "request", d.ID, "error", err)
@@ -136,7 +163,7 @@ func (g *Gateway) PollApprovals(ctx context.Context) {
 		return
 	}
 	for _, p := range g.Pending() {
-		if p.Ticket == "" {
+		if p.Route != RoutePocketAide || p.Ticket == "" {
 			continue
 		}
 		status, err := g.approver.Status(ctx, p.Ticket)

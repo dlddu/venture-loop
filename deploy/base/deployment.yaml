@@ -47,6 +47,12 @@ spec:
             # 샌드박스. 실제 판매로 바꾸는 것은 사람이 머지하는 방향 결정이다.
             - name: POLAR_API_URL
               value: https://sandbox-api.polar.sh
+            # 금액 한도를 넘은 요청(예: 50달러 초과 상품)을 사람이 답하는 페이지. 이 포트는 Authelia 뒤의
+            # IngressRoute(flux-cd-apps)로만 열리고, 네트워크 정책이 Traefik 말고는 들이지 않는다.
+            - name: APPROVALS_LISTEN_ADDR
+              value: 0.0.0.0:8081
+            - name: APPROVALS_URL
+              value: https://venture-loop.llkm.nl/approvals
           # AGENT_TOKENS, ADMIN_TOKEN. 운영은 flux-cd-apps 의 ExternalSecret 이 만든다.
           # 없어도 뜬다: 토큰이 없으면 MCP 는 모두 거부, 관리 엔드포인트는 꺼진다(fail closed).
           envFrom:
@@ -56,6 +62,8 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: approvals
+              containerPort: 8081
           readinessProbe:
             httpGet:
               path: /healthz
