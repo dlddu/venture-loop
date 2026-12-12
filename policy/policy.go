@@ -36,11 +36,17 @@ const (
 
 // Action is one entry of the action list.
 type Action struct {
-	Name        string  `json:"name"`
-	Kind        Kind    `json:"kind"`
-	Verdict     Verdict `json:"verdict"`
-	MaxAmount   *int64  `json:"max_amount,omitempty"`
-	Description string  `json:"description,omitempty"`
+	Name      string  `json:"name"`
+	Kind      Kind    `json:"kind"`
+	Verdict   Verdict `json:"verdict"`
+	MaxAmount *int64  `json:"max_amount,omitempty"`
+	// ApprovalAbove sends a request whose amount is above it to a person
+	// instead of allowing it. MaxAmount still refuses outright above its limit.
+	ApprovalAbove *int64 `json:"approval_above,omitempty"`
+	// Currency is the unit of this action's amounts when it is not the
+	// policy's currency (Polar prices are USD cents).
+	Currency    string `json:"currency,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // Policy is the parsed action list.
@@ -84,6 +90,9 @@ func Parse(data []byte) (*Policy, error) {
 		}
 		if a.MaxAmount != nil && *a.MaxAmount < 0 {
 			return nil, fmt.Errorf("policy: action %q: max_amount must not be negative", a.Name)
+		}
+		if a.ApprovalAbove != nil && *a.ApprovalAbove < 0 {
+			return nil, fmt.Errorf("policy: action %q: approval_above must not be negative", a.Name)
 		}
 		p.byName[a.Name] = a
 	}

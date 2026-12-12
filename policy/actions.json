@@ -34,6 +34,34 @@
       "description": "고객 문의 답장."
     },
     {
+      "name": "product.create",
+      "kind": "write",
+      "verdict": "allow",
+      "currency": "USD",
+      "approval_above": 5000,
+      "description": "실험의 Polar 상품 생성(1회 결제, 고정가). 금액은 가격(USD 센트)이고 50달러를 넘으면 사람 승인. 상품 메타데이터 experiment 는 게이트웨이가 넣는다."
+    },
+    {
+      "name": "product.update",
+      "kind": "write",
+      "verdict": "allow",
+      "currency": "USD",
+      "approval_above": 5000,
+      "description": "자기 실험이 만든 상품의 이름·설명·가격 변경. 가격이 50달러를 넘으면 사람 승인."
+    },
+    {
+      "name": "product.archive",
+      "kind": "write",
+      "verdict": "allow",
+      "description": "자기 실험이 만든 상품 판매 중지(보관). 되돌릴 수 있다."
+    },
+    {
+      "name": "checkout_link.create",
+      "kind": "write",
+      "verdict": "allow",
+      "description": "자기 실험이 만든 상품의 결제 링크 생성."
+    },
+    {
       "name": "experiment.delete",
       "kind": "write",
       "verdict": "approval",

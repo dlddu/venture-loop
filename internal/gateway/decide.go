@@ -19,6 +19,7 @@ const (
 	ReasonWritesDisabled = "writes_disabled"
 	ReasonOverLimit      = "over_limit"
 	ReasonInvalidAmount  = "invalid_amount"
+	ReasonOverApproval   = "over_approval_limit"
 )
 
 // Decide is the whole permission rule. It is a pure function of the policy,
@@ -32,7 +33,8 @@ const (
 //  3. A negative amount is refused.
 //  4. The policy's own deny is final.
 //  5. An amount above the action's max_amount is refused.
-//  6. Otherwise the policy's verdict stands (allow or approval).
+//  6. An amount above the action's approval_above goes to a person.
+//  7. Otherwise the policy's verdict stands (allow or approval).
 func Decide(p *policy.Policy, writesEnabled bool, req Request) (Verdict, string) {
 	a, ok := p.Lookup(req.Action)
 	if !ok {
@@ -49,6 +51,9 @@ func Decide(p *policy.Policy, writesEnabled bool, req Request) (Verdict, string)
 	}
 	if a.MaxAmount != nil && req.Amount > *a.MaxAmount {
 		return VerdictDeny, ReasonOverLimit
+	}
+	if a.ApprovalAbove != nil && req.Amount > *a.ApprovalAbove {
+		return VerdictApproval, ReasonOverApproval
 	}
 	if a.Verdict == policy.Approval {
 		return VerdictApproval, ReasonPolicy

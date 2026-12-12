@@ -1,11 +1,12 @@
 // Package gateway is the single place where AI agents ask to change anything.
 //
-// Phase 1 has no executors: an allowed request is recorded and answered
-// "no_executor". Executors (GitHub PRs, pausing an experiment, cards) are
-// added in later phases behind the same Decide call.
+// An allowed request runs its Executor, if one is registered for the action,
+// and the result is recorded as a second ledger line. Without an executor an
+// allowed request is recorded and answered "no_executor".
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,8 +22,32 @@ import (
 // Ledger entry types.
 const (
 	EntryActionRequest = "action_request"
+	EntryActionResult  = "action_result"
 	EntryWritesSwitch  = "writes_switch"
 )
+
+// ReasonInvalidParams refuses a request whose params its executor cannot use.
+const ReasonInvalidParams = "invalid_params"
+
+// Executor carries out one kind of action once the gateway allows it.
+type Executor interface {
+	// Amount reads the money the request moves from its params. It replaces
+	// whatever amount the agent sent, so the limit is checked against what
+	// will actually happen. An error refuses the request (invalid_params).
+	Amount(req Request) (int64, error)
+	// Execute does the action. id is the ledger line of the request.
+	Execute(ctx context.Context, id int64, req Request) (json.RawMessage, error)
+}
+
+// ActionResult is the ledger line written after an executor ran.
+type ActionResult struct {
+	RequestID  int64           `json:"request_id"`
+	Action     string          `json:"action"`
+	Experiment string          `json:"experiment,omitempty"`
+	OK         bool            `json:"ok"`
+	Result     json.RawMessage `json:"result,omitempty"`
+	Error      string          `json:"error,omitempty"`
+}
 
 // Request is what an agent asks for.
 type Request struct {
@@ -41,6 +66,9 @@ type Decision struct {
 	Verdict Verdict `json:"verdict"`
 	Reason  string  `json:"reason"`
 	Outcome string  `json:"outcome"`
+	Detail  string  `json:"detail,omitempty"`
+	// Result is the executor's answer when Outcome is done.
+	Result json.RawMessage `json:"result,omitempty"`
 }
 
 // Outcomes recorded with a decision.
@@ -48,7 +76,13 @@ const (
 	OutcomeRefused       = "refused"
 	OutcomeNoExecutor    = "no_executor"
 	OutcomeAwaitingHuman = "awaiting_human"
+	OutcomeExecuting     = "executing"
+	OutcomeDone          = "done"
+	OutcomeFailed        = "failed"
 )
+
+// ExecuteTimeout bounds one executor run.
+var ExecuteTimeout = 30 * time.Second
 
 // Notifier tells a person what needs them: a decision waiting, or the write
 // switch moving. Implementations must not block (internal/notify sends in the
@@ -87,6 +121,31 @@ type Gateway struct {
 	mu            sync.Mutex
 	writesEnabled bool
 	webhooks      map[string]bool // payment webhook ids already in the ledger, filled on first use
+	executors     map[string]Executor
+}
+
+// Register makes action run ex when allowed. Call before serving.
+func (g *Gateway) Register(action string, ex Executor) {
+	if g.executors == nil {
+		g.executors = map[string]Executor{}
+	}
+	g.executors[action] = ex
+}
+
+// Results returns every executor result recorded so far, oldest first.
+// Executors use it to rebuild what they made (which experiment owns a product).
+func (g *Gateway) Results() []ActionResult {
+	var out []ActionResult
+	for _, e := range g.ledger.Entries() {
+		if e.Type != EntryActionResult {
+			continue
+		}
+		var r ActionResult
+		if json.Unmarshal(e.Data, &r) == nil {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 type switchEvent struct {
@@ -153,30 +212,72 @@ type requestRecord struct {
 	Verdict Verdict `json:"verdict"`
 	Rule    string  `json:"rule"`
 	Outcome string  `json:"outcome"`
+	Detail  string  `json:"detail,omitempty"`
 }
 
-// Handle decides one request and records it. If the record cannot be written
-// the request is refused: nothing happens without a ledger line.
+// Handle decides one request, records it, and runs its executor when allowed.
+// If the request cannot be recorded it is refused: nothing happens without a
+// ledger line. The executor runs outside the lock, and its result is recorded
+// as a second line (action_result).
 func (g *Gateway) Handle(req Request) (Decision, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	ex := g.executors[req.Action]
+	var paramErr error
+	if ex != nil {
+		if amount, err := ex.Amount(req); err != nil {
+			paramErr = err
+		} else {
+			req.Amount = amount
+		}
+	}
 
+	g.mu.Lock()
 	verdict, reason := Decide(g.policy, g.writesEnabled && !g.forcedDisabled, req)
+	detail := ""
+	if paramErr != nil && verdict != VerdictDeny {
+		verdict, reason, detail = VerdictDeny, ReasonInvalidParams, paramErr.Error()
+	}
 	outcome := OutcomeRefused
-	switch verdict {
-	case VerdictAllow:
+	switch {
+	case verdict == VerdictAllow && ex != nil:
+		outcome = OutcomeExecuting
+	case verdict == VerdictAllow:
 		outcome = OutcomeNoExecutor
-	case VerdictApproval:
+	case verdict == VerdictApproval:
 		outcome = OutcomeAwaitingHuman
 	}
-	e, err := g.ledger.Append(EntryActionRequest, requestRecord{Request: req, Verdict: verdict, Rule: reason, Outcome: outcome})
+	e, err := g.ledger.Append(EntryActionRequest, requestRecord{Request: req, Verdict: verdict, Rule: reason, Outcome: outcome, Detail: detail})
+	g.mu.Unlock()
 	if err != nil {
 		return Decision{}, fmt.Errorf("gateway: not recorded, refusing: %w", err)
 	}
-	d := Decision{ID: e.Seq, Action: req.Action, Verdict: verdict, Reason: reason, Outcome: outcome}
+	d := Decision{ID: e.Seq, Action: req.Action, Verdict: verdict, Reason: reason, Outcome: outcome, Detail: detail}
 	if verdict == VerdictApproval && g.notifier != nil {
 		g.notifier.ApprovalRequested(d, req)
 	}
+	if outcome != OutcomeExecuting {
+		return d, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), ExecuteTimeout)
+	defer cancel()
+	res, execErr := ex.Execute(ctx, d.ID, req)
+	r := ActionResult{RequestID: d.ID, Action: req.Action, Experiment: req.Experiment, OK: execErr == nil, Result: res}
+	if execErr != nil {
+		r.Error = execErr.Error()
+	}
+	g.mu.Lock()
+	_, err = g.ledger.Append(EntryActionResult, r)
+	g.mu.Unlock()
+	if err != nil {
+		// The action happened but its result is not in the ledger. Say so
+		// loudly; the request line already shows it was allowed.
+		slog.Error("action result not recorded", "request", d.ID, "action", req.Action, "error", err)
+	}
+	if execErr != nil {
+		d.Outcome, d.Detail = OutcomeFailed, execErr.Error()
+		return d, nil
+	}
+	d.Outcome, d.Result = OutcomeDone, res
 	return d, nil
 }
 

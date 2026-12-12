@@ -38,6 +38,12 @@ spec:
             # (kubelet 동기화 후) 적용된다. 파일이 없거나 비어 있으면 수신기는 503 으로 꺼져 있다.
             - name: POLAR_WEBHOOK_SECRET_FILE
               value: /var/run/secrets/polar/POLAR_WEBHOOK_SECRET
+            # 상품·결제 링크 행동이 쓰는 Polar 조직 토큰(같은 Secret). 에이전트는 이 토큰을 보지 못한다.
+            - name: POLAR_ACCESS_TOKEN_FILE
+              value: /var/run/secrets/polar/POLAR_ACCESS_TOKEN
+            # 샌드박스. 실제 판매로 바꾸는 것은 사람이 머지하는 방향 결정이다.
+            - name: POLAR_API_URL
+              value: https://sandbox-api.polar.sh
           # AGENT_TOKENS, ADMIN_TOKEN. 운영은 flux-cd-apps 의 ExternalSecret 이 만든다.
           # 없어도 뜬다: 토큰이 없으면 MCP 는 모두 거부, 관리 엔드포인트는 꺼진다(fail closed).
           envFrom:
