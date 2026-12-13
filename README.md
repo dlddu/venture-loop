@@ -54,6 +54,8 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
 - 지표(`METRICS_LISTEN_ADDR`, 9090 `/metrics`, Alloy 만 접근): `venture_loop_build_info`, `_writes_enabled`, `_pending_approvals`, `_ledger_entries`, `_requests_total{action,verdict}`, `_action_results_total{action,result}`, `_webhooks_total{result}`(프로세스 시작 이후), `_agent_runs_total{outcome}`, `_agent_run_running`, `_agent_runs_today`, `_agent_runs_daily_cap`, `_agent_run_last_start/end_timestamp_seconds`, `_agent_run_cost_usd_total`, `_revenue_minor`·`_net_profit_minor`·`_orders{experiment,currency,window=30d|today}`. 웹훅 말고는 모두 장부에서 매번 계산한다. 알림 규칙은 infrastructure `grafana-alerting`.
 - 에이전트 로그: 실행의 단계마다(말, 도구 호출, 도구 결과) 한 줄씩 파드 로그로 내보내고, Alloy 가 Loki 로 보낸다(`{namespace="venture-loop-agents"}`).
 
+- 사람에게 묻기(`internal/questions`): 에이전트는 MCP `ask_owner` 로 사람만 정할 수 있는 결정을 묻는다(선택지 2~4개, 추천과 이유, 기한, 답이 없을 때의 기본값). 장부(`question_asked`/`question_answered`)에 남고, "결정 필요 #N" 푸시가 간다(22–08시에 생긴 질문은 08시 KST 에). 사람은 운영 화면의 "결정 대기"에서 답하고, 기한이 지나면 기본값이 답이 된다. 답은 다음 실행의 `history` 에 들어간다. 열린 질문은 3개까지. 언제 묻는지는 `agent/PLAYBOOK.md` "사람에게 묻기".
+
 ## 무인 개발 (플랫폼 코드)
 
 venture-loop 자신의 코드도 이슈 → 에이전트 → PR 로 고친다. 등급과 규칙은 `.agent/`(보호 경로)에 있다.

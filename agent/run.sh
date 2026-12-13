@@ -26,7 +26,7 @@ prompt="venture-loop 에이전트 실행 #${VL_RUN} (계기: ${VL_TRIGGER:-sched
 
 tools=(
   mcp__venture-loop__history mcp__venture-loop__gateway_status mcp__venture-loop__settlement
-  mcp__venture-loop__request_action
+  mcp__venture-loop__request_action mcp__venture-loop__ask_owner
   "Read(./**)" Glob Grep WebFetch WebSearch TodoWrite
 )
 # Files outside the work directory hold the run's tokens (environment, mcp.json): never read them.

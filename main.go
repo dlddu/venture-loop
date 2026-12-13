@@ -26,6 +26,7 @@ import (
 	"github.com/dlddu/venture-loop/internal/metrics"
 	"github.com/dlddu/venture-loop/internal/notify"
 	"github.com/dlddu/venture-loop/internal/polar"
+	"github.com/dlddu/venture-loop/internal/questions"
 	"github.com/dlddu/venture-loop/internal/report"
 	"github.com/dlddu/venture-loop/internal/runs"
 	"github.com/dlddu/venture-loop/internal/server"
@@ -191,6 +192,12 @@ func run() error {
 		slog.Info("dev runs", "repo", devRunner.Repo.(*github.DevRepo).App.Repo, "hours", devRunner.Cfg.Hours,
 			"daily_cap", devRunner.Cfg.DailyCap, "deadline", devRunner.Cfg.Deadline.String())
 	}
+	// Questions from agents to the owner: push, answer on the console, default at the deadline.
+	desk := &questions.Desk{GW: gw, Loc: settle.KST, ConsoleURL: env("CONSOLE_URL", "https://venture-loop.llkm.nl/")}
+	if p, ok := notifier.(notify.Notifier); ok {
+		desk.Push = p.Push
+	}
+	cfg.Questions = desk
 	srv := &http.Server{
 		Addr:              env("LISTEN_ADDR", "0.0.0.0:8080"),
 		Handler:           server.New(gw, cfg),
@@ -215,13 +222,14 @@ func run() error {
 			go rep.Loop(ctx, 10*time.Minute)
 		}
 	}
+	go desk.Loop(ctx.Done(), time.Minute)
 	errc := make(chan error, 3)
 	go func() { errc <- srv.ListenAndServe() }()
 	// The owner's approval page, on its own port: reached only through the
 	// IngressRoute behind Authelia (a network policy keeps everything else out).
 	var page *http.Server
 	if addr := os.Getenv("APPROVALS_LISTEN_ADDR"); addr != "" {
-		page = &http.Server{Addr: addr, Handler: approvals.New(gw).WithRuns(runner).WithVersion(version).
+		page = &http.Server{Addr: addr, Handler: approvals.New(gw).WithRuns(runner).WithQuestions(desk).WithVersion(version).
 			WithExperiments(&approvals.ExperimentSource{List: ghApp.Experiments, State: kc.Experiment, Domain: env("EXPERIMENTS_DOMAIN", "dlddu.dev")}), ReadHeaderTimeout: 10 * time.Second}
 		go func() { errc <- page.ListenAndServe() }()
 	}

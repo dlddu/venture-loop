@@ -32,6 +32,7 @@ import (
 
 	"github.com/dlddu/venture-loop/internal/dev"
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/questions"
 	"github.com/dlddu/venture-loop/internal/runs"
 	"github.com/dlddu/venture-loop/internal/smoke"
 )
@@ -57,6 +58,8 @@ type Config struct {
 	Dev interface{ Runs() []dev.Run }
 	// Smoke is the post-deploy watcher; nil turns /admin/smoke off.
 	Smoke Smoke
+	// Questions is the owner question desk; nil turns ask_owner off.
+	Questions *questions.Desk
 }
 
 // Smoke is what the server needs from the post-deploy watcher.

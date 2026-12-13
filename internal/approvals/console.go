@@ -9,13 +9,21 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/questions"
 	"github.com/dlddu/venture-loop/internal/runs"
 	"github.com/dlddu/venture-loop/internal/settle"
 )
+
+// WithQuestions adds the owner question desk.
+func (h *Handler) WithQuestions(d *questions.Desk) *Handler {
+	h.questions = d
+	return h
+}
 
 // WithRuns adds the agent runner to the console (nil: runs are off).
 func (h *Handler) WithRuns(r *runs.Runner) *Handler {
@@ -28,6 +36,7 @@ func (h *Handler) routeConsole() {
 	h.mux.HandleFunc("POST /writes", h.postWrites)
 	h.mux.HandleFunc("POST /runs", h.postRun)
 	h.mux.HandleFunc("POST /pause", h.postPause)
+	h.mux.HandleFunc("POST /questions/{id}", h.postAnswer)
 }
 
 // sign makes the form token for one kind of action by one user.
@@ -60,6 +69,7 @@ var kst = time.FixedZone("KST", 9*3600)
 
 var consolePage = template.Must(template.New("c").Funcs(template.FuncMap{
 	"kst": func(t time.Time) string { return t.In(kst).Format("01-02 15:04") },
+	"inc": func(i int) int { return i + 1 },
 	"money": func(minor int64, cur string) string {
 		return fmt.Sprintf("%.2f %s", float64(minor)/100, strings.ToUpper(cur))
 	},
@@ -105,6 +115,17 @@ input[type=text]{flex:1;min-width:8rem;padding:.35rem} button{padding:.35rem .8r
 <td><span class="state {{.StateClass}}">{{.State}}</span></td>
 <td class="num">{{range .Lines}}{{money .Revenue .Currency}}<br>{{else}}—{{end}}</td><td class="num">{{range .Lines}}<b>{{money .NetProfit .Currency}}</b><br>{{else}}—{{end}}</td></tr>{{end}}</table>
 {{else}}<p class="meta">{{if .ExperimentsOn}}실험이 없거나 목록을 불러오지 못했다.{{else}}목록 기능이 꺼져 있다.{{end}}</p>{{end}}
+
+<h2>결정 대기 {{len .Open}}건</h2>
+{{range .Open}}<details open><summary><b>#{{.ID}} {{.Title}}</b> <span class="meta">· {{.Agent}}{{if .Experiment}} · {{.Experiment}}{{end}} · 기한 {{kst .Deadline}}</span></summary>
+<pre>{{.Context}}</pre>
+<form method="post" action="/questions/{{.ID}}" style="display:block"><input type="hidden" name="token" value="{{$.QuestionToken}}">
+{{$q := .}}{{range $i, $o := .Options}}<label style="display:block;margin:.3rem 0"><input type="radio" name="choice" value="{{inc $i}}" {{if eq (inc $i) $q.Recommend}}checked{{end}} required>
+<b>{{$o.Label}}</b>{{if eq (inc $i) $q.Recommend}} (추천){{end}}{{if eq (inc $i) $q.Default}} (기본값){{end}}<div class="meta">{{$o.Detail}}</div></label>{{end}}
+<p class="meta">추천 이유: {{.Why}}</p>
+<input type="text" name="note" placeholder="덧붙일 말(선택)" style="width:100%;box-sizing:border-box"> <button style="margin-top:.4rem">답하기</button></form></details>
+{{else}}<p class="meta">없다.</p>{{end}}
+{{if .Answered}}<p class="meta">최근 답:</p><table>{{range .Answered}}<tr><td>#{{.ID}} {{.Title}}</td><td><b>{{.ChoiceLabel}}</b>{{if .Note}}<div class="meta">{{.Note}}</div>{{end}}</td><td class="meta">{{if eq .By "default"}}기본값{{else}}{{.By}}{{end}} · {{kst .Answered}}</td></tr>{{end}}</table>{{end}}
 
 <h2>승인 대기 {{.Pending}}건</h2>
 <p><a href="/approvals">승인 페이지로</a></p>
@@ -163,6 +184,23 @@ func (h *Handler) renderConsole(w http.ResponseWriter, r *http.Request, msg stri
 		"Runs":          h.runs != nil,
 		"Experiments":   h.experimentRows(ctx, month),
 		"ExperimentsOn": h.experiments != nil,
+		"QuestionToken": h.sign(u, "question"),
+	}
+	if h.questions != nil {
+		var open, done []questions.Question
+		for _, q := range h.questions.All() {
+			if q.Open() {
+				open = append(open, q)
+			} else {
+				done = append(done, q)
+			}
+		}
+		if len(done) > 5 {
+			done = done[len(done)-5:]
+		}
+		data["Open"], data["Answered"] = open, reverse(done)
+	} else {
+		data["Open"] = []questions.Question{}
 	}
 	if h.runs != nil {
 		all := h.runs.Runs()
@@ -258,4 +296,28 @@ func (h *Handler) postPause(w http.ResponseWriter, r *http.Request) {
 		msg += " (" + d.Detail + ")"
 	}
 	h.renderConsole(w, r, msg)
+}
+
+func (h *Handler) postAnswer(w http.ResponseWriter, r *http.Request) {
+	if !h.checkForm(w, r, "question") {
+		return
+	}
+	u := user(r)
+	if h.questions == nil {
+		h.renderConsole(w, r, "질문 기능이 꺼져 있다.")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	choice, cerr := strconv.Atoi(r.PostForm.Get("choice"))
+	if err != nil || cerr != nil {
+		h.renderConsole(w, r, "선택지를 골라야 한다.")
+		return
+	}
+	q, err := h.questions.Answer(id, choice, r.PostForm.Get("note"), "owner:"+u)
+	if err != nil {
+		h.renderConsole(w, r, fmt.Sprintf("#%d 에 답하지 못했다: %v", id, err))
+		return
+	}
+	slog.Info("owner answered", "question", id, "choice", choice, "by", u)
+	h.renderConsole(w, r, fmt.Sprintf("#%d 에 '%s' 로 답했다. 다음 에이전트 실행이 따른다.", id, q.ChoiceLabel()))
 }
