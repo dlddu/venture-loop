@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -24,15 +25,17 @@ import (
 )
 
 type fakeGitHub struct {
-	t        *testing.T
-	key      *rsa.PublicKey
-	mu       sync.Mutex
-	calls    []string
-	tree     map[string]any
-	tokenReq map[string]any
-	pulls    map[string]any
-	mintings int
-	graphql  string
+	t          *testing.T
+	key        *rsa.PublicKey
+	mu         sync.Mutex
+	calls      []string
+	tree       map[string]any
+	tokenReq   map[string]any
+	tokenPerms []string
+	statuses   map[string]map[string]any
+	pulls      map[string]any
+	mintings   int
+	graphql    string
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +63,8 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		json.Unmarshal(body, &f.tokenReq)
+		pb, _ := json.Marshal(f.tokenReq["permissions"])
+		f.tokenPerms = append(f.tokenPerms, string(pb))
 		f.mintings++
 		io.WriteString(w, `{"token":"ghs_test","expires_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`)
 		return
@@ -73,6 +78,27 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"object":{"sha":"main1"}}`)
 	case "GET /repos/dlddu/venture-experiments/git/commits/main1":
 		io.WriteString(w, `{"tree":{"sha":"tree1"}}`)
+	case "GET /repos/dlddu/venture-experiments/git/trees/tree1":
+		if r.URL.Query().Get("recursive") != "1" {
+			http.Error(w, "want recursive", 400)
+			return
+		}
+		io.WriteString(w, `{"truncated":false,"tree":[
+			{"path":"README.md","type":"blob"},
+			{"path":"experiments","type":"tree"},
+			{"path":"experiments/test","type":"tree"},
+			{"path":"experiments/test/experiment.yaml","type":"blob"},
+			{"path":"experiments/test/app/index.html","type":"blob"},
+			{"path":"experiments/testing/experiment.yaml","type":"blob"},
+			{"path":"experiments/other/experiment.yaml","type":"blob"}]}`)
+	case "POST /repos/dlddu/venture-experiments/statuses/commit2":
+		var st map[string]any
+		json.Unmarshal(body, &st)
+		if f.statuses == nil {
+			f.statuses = map[string]map[string]any{}
+		}
+		f.statuses["commit2"] = st
+		io.WriteString(w, `{}`)
 	case "POST /repos/dlddu/venture-experiments/git/blobs":
 		io.WriteString(w, `{"sha":"blob1"}`)
 	case "POST /repos/dlddu/venture-experiments/git/trees":
@@ -121,8 +147,10 @@ func setup(t *testing.T) (*gateway.Gateway, *fakeGitHub) {
 		t.Fatal(err)
 	}
 	s := func(v string) func() string { return func() string { return v } }
-	Register(g, &App{API: srv.URL, AppID: s("7"), InstallationID: s("42"), PrivateKey: s(pemText),
-		Repo: "dlddu/venture-experiments", HTTP: srv.Client()})
+	app := &App{API: srv.URL, AppID: s("7"), InstallationID: s("42"), PrivateKey: s(pemText),
+		Repo: "dlddu/venture-experiments", HTTP: srv.Client()}
+	Register(g, app)
+	RegisterDelete(g, app)
 	return g, fake
 }
 
@@ -197,6 +225,7 @@ func TestPRRefusesBadRequestsBeforeCallingGitHub(t *testing.T) {
 		"no title":      `{"files":[{"path":"x","content":"x"}]}`,
 		"unknown field": `{"title":"t","files":[{"path":"x","content":"x"}],"base":"deploy"}`,
 		"twice":         `{"title":"t","files":[{"path":"x","content":"a"},{"path":"x","content":"b"}]}`,
+		"remove":        `{"title":"t","files":[{"path":"experiment.yaml","delete":true}]}`,
 	}
 	for name, params := range bad {
 		exp := "test"
@@ -220,5 +249,98 @@ func TestParseExperimentYAML(t *testing.T) {
 	}
 	if e := parseExperimentYAML("name: x\nhypothesis: \"짧은 가설\"\n"); e.Hypothesis != "짧은 가설" || e.Public {
 		t.Fatalf("%+v", e)
+	}
+}
+
+// countingApprover is an approver with automatic answers: it approves at once.
+type countingApprover struct{ asked int }
+
+func (a *countingApprover) Request(ctx context.Context, d gateway.Decision, req gateway.Request) (string, string, error) {
+	a.asked++
+	return "t1", gateway.ApprovalApproved, nil
+}
+func (a *countingApprover) Status(ctx context.Context, id string) (string, error) {
+	return gateway.ApprovalApproved, nil
+}
+
+func TestDeleteWaitsForAPersonThenRemovesTheWholeExperiment(t *testing.T) {
+	g, fake := setup(t)
+	ap := &countingApprover{}
+	g.SetApprover(ap)
+
+	d, err := g.Handle(gateway.Request{Agent: "ops", Action: ActionDelete, Experiment: "test", Reason: "no sales in 3 weeks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Outcome != gateway.OutcomeAwaitingHuman || ap.asked != 0 {
+		t.Fatalf("must wait on the own page, not the auto approver: %+v asked=%d", d, ap.asked)
+	}
+	if p := g.Pending(); len(p) != 1 || p[0].Route != gateway.RouteOwn {
+		t.Fatalf("pending: %+v", p)
+	}
+	g.PollApprovals(context.Background())
+	if len(fake.calls) != 0 {
+		t.Fatalf("GitHub called before a person approved: %v", fake.calls)
+	}
+
+	d, err = g.DecideApproval(d.ID, true, "owner:me", "")
+	if err != nil || d.Outcome != gateway.OutcomeDone {
+		t.Fatalf("approved: %+v %v", d, err)
+	}
+	entries := fake.tree["tree"].([]any)
+	if len(entries) != 2 {
+		t.Fatalf("want the two files of experiments/test only: %v", entries)
+	}
+	for _, e := range entries {
+		m := e.(map[string]any)
+		if !strings.HasPrefix(m["path"].(string), "experiments/test/") {
+			t.Fatalf("outside the experiment: %v", m)
+		}
+		if v, ok := m["sha"]; !ok || v != nil {
+			t.Fatalf("must delete: %v", m)
+		}
+	}
+	st := fake.statuses["commit2"]
+	if st["context"] != ApprovalContext || st["state"] != "success" {
+		t.Fatalf("status: %v", st)
+	}
+	// the status is set before the PR opens
+	si, pi := -1, -1
+	for i, c := range fake.calls {
+		switch c {
+		case "POST /repos/dlddu/venture-experiments/statuses/commit2":
+			si = i
+		case "POST /repos/dlddu/venture-experiments/pulls":
+			pi = i
+		}
+	}
+	if si < 0 || pi < 0 || si > pi {
+		t.Fatalf("status must come before the PR: %v", fake.calls)
+	}
+	// ordinary PRs keep a token without statuses; the removal asks for its own
+	if len(fake.tokenPerms) != 2 || fake.tokenPerms[1] != `{"contents":"write","pull_requests":"write","statuses":"write"}` {
+		t.Fatalf("tokens: %v", fake.tokenPerms)
+	}
+	var res map[string]any
+	json.Unmarshal(d.Result, &res)
+	if res["approval_status"] != true || res["auto_merge"] != true || res["branch"] != "venture-loop/test/delete-"+itoa(d.ID) || res["files"] != float64(2) {
+		t.Fatalf("result: %v", res)
+	}
+}
+
+func TestDeleteRefusesBadRequests(t *testing.T) {
+	g, fake := setup(t)
+	for name, req := range map[string]gateway.Request{
+		"no experiment": {Agent: "ops", Action: ActionDelete, Reason: "r"},
+		"bad name":      {Agent: "ops", Action: ActionDelete, Experiment: "../x", Reason: "r"},
+		"unknown param": {Agent: "ops", Action: ActionDelete, Experiment: "test", Reason: "r", Params: json.RawMessage(`{"branch":"main"}`)},
+	} {
+		d, _ := g.Handle(req)
+		if d.Verdict != gateway.VerdictDeny || d.Reason != gateway.ReasonInvalidParams {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+	if len(fake.calls) != 0 {
+		t.Fatalf("GitHub was called: %v", fake.calls)
 	}
 }
