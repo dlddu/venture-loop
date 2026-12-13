@@ -44,6 +44,7 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
   - CI(`pr-gate`)가 실패하면 같은 브랜치에 고치는 실행을 한 번 더 하고, 두 번째도 실패하면 `agent:stuck` 과 푸시. 검사 실패·변경 없음·Job 실패도 `agent:stuck`. 사용량 한도면 이슈를 `agent:ready` 로 돌려 다음 날 다시.
   - 머지는 `.agent/autonomy.yml` 등급을 따른다. 판정기(`.github/workflows/agent-risk.yml`, `scripts/agent_risk.py`, base 브랜치 것)가 `risk:low`/`risk:human` 라벨을 붙이고, 등급이 L1 이상이며 저위험일 때만 자동 머지를 켠다. 지금은 모두 L0 이라 사람이 머지한다.
   - 장부 `dev_run`, `GET /admin/dev`.
+- 주간 리포트(`internal/report`, `WEEKLY_REPORT=on`): 월요일 09시 KST 에 venture-loop 이슈(라벨 `report`)로 지난 7일을 낸다. 개발 에이전트는 작업 종류별 이슈·PR·머지·무수정 머지(사람 커밋 없음)·7일 내 되돌림(`Reverts …#N`)·stuck·비용(Claude Code 추정치, 실패 실행 포함)·연속 무수정 머지, 실험은 실험 PR 수와 배포 확인 결과(통과·되돌림·일시정지)와 누적 실패율. 등급 후보(L0→L1 연속 무수정 20건, 출발값)를 적을 뿐 등급은 바꾸지 않는다. 장부 `weekly_report` 로 한 주 한 번.
 - 에이전트 실행(`internal/runs`, `agent/`): 게이트웨이가 정해진 시각에 `venture-loop-agents` 네임스페이스에 Job 을 만들어 Claude Code(`agent/Dockerfile`)를 한 번 돌린다. 지침은 `agent/PLAYBOOK.md`.
   - 예산(배포 env, 바꾸려면 PR): 02–05시 KST 매시 한 번, 하루 4회(사람이 `POST /admin/runs`로 시작한 것도 포함), 회당 30분(Job `activeDeadlineSeconds`), 한 번에 하나, 모델 sonnet. 횟수는 장부(`agent_run`)에서 세므로 재시작해도 초기화되지 않는다.
   - 자격 증명: 실행마다 게이트웨이가 토큰 `run-<번호>` 를 발급해 Job 이 소유한 Secret 으로 넘기고, 끝나면 폐기한다. Claude 토큰은 SSM `/flux-cd/venture-loop/claude-code`(session-platform 토큰 사본, 따로 관리 예정) → Secret `venture-loop-claude-code`.
