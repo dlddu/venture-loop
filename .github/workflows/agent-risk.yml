@@ -1,0 +1,39 @@
+# 개발 에이전트 PR(브랜치 agent/*)의 위험 판정. 결정적 규칙만 쓴다(scripts/agent_risk.py).
+#
+# pull_request_target 이라 이 워크플로·스크립트·.agent/autonomy.yml 은 base 브랜치(main) 것이 돈다.
+# PR 이 이 파일들을 고쳐도 그 PR 의 판정은 바뀌지 않는다. PR 코드는 체크아웃하지도 실행하지도
+# 않는다 — 파일 목록을 API 로 읽기만 한다.
+#
+# risk:low / risk:human 라벨과 판정 코멘트를 남기고, 작업 종류의 등급이 L1 이상이고 risk:low 일 때만
+# 자동 머지를 켠다. 필수 체크(pr-gate, protected-paths)는 그대로 머지를 막는다. 이 체크는 필수가 아니다.
+#
+# 공개 레포의 pull_request_target 은 GitHub 가 기본 차단한다(2026-12): Settings → Actions → Policies 에서
+# 이 워크플로를 허용해야 돈다(protected-paths.yml 과 같은 조치).
+name: Agent risk
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: write        # 자동 머지 켜기
+  pull-requests: write
+  issues: write          # PR 라벨·코멘트
+
+jobs:
+  agent-risk:
+    name: agent-risk
+    if: startsWith(github.event.pull_request.head.ref, 'agent/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      # ref 를 주지 않으면 pull_request_target 은 base 브랜치를 체크아웃한다. 바꾸지 말 것.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Judge
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 scripts/agent_risk.py

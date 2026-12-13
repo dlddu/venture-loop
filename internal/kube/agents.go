@@ -258,7 +258,7 @@ func (c *Client) raw(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20)) // dev Jobs print their files
 	if resp.StatusCode/100 != 2 {
 		return "", fmt.Errorf("kube GET %s: %d", path, resp.StatusCode)
 	}

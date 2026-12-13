@@ -72,6 +72,9 @@ jobs:
           - name: venture-loop-agent
             dockerfile: agent/Dockerfile
             context: agent
+          - name: venture-loop-dev-agent
+            dockerfile: agent/dev/Dockerfile
+            context: agent/dev
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,7 +134,7 @@ jobs:
           set -euo pipefail
 
           # 첫 항목이 Deployment 이미지다. 나머지는 참조하는 매니페스트가 생기면 고정된다.
-          images=("venture-loop" "venture-loop-agent")
+          images=("venture-loop" "venture-loop-agent" "venture-loop-dev-agent")
           primary="${images[0]}"
 
           # 파일을 나열하지 않고 deploy/ 전체에서 참조를 찾는다 — 매니페스트가 늘거나 env
