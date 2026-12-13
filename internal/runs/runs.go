@@ -203,6 +203,20 @@ func (r *Runner) budget(runs []Run, now time.Time) error {
 	return nil
 }
 
+// UsedToday counts today's runs against the daily budget.
+func (r *Runner) UsedToday() int {
+	now, n := r.now(), 0
+	for _, run := range r.Runs() {
+		if run.Outcome == outcomeSkipped || run.Outcome == OutcomeNotStarted {
+			continue
+		}
+		if r.sameDay(run.Started, now) {
+			n++
+		}
+	}
+	return n
+}
+
 // due says whether a scheduled run should start now: in a scheduled hour that
 // has no scheduled run yet today.
 func (r *Runner) due(runs []Run, now time.Time) bool {
