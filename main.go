@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dlddu/venture-loop/internal/approvals"
+	"github.com/dlddu/venture-loop/internal/dev"
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/github"
 	"github.com/dlddu/venture-loop/internal/kube"
@@ -178,6 +179,17 @@ func run() error {
 		cfg.Smoke = watcher
 		slog.Info("smoke watcher", "deadline", deadline.String(), "cluster", kc != nil)
 	}
+	// Dev runs: the development agent on venture-loop's own issues (internal/dev).
+	var devRunner *dev.Runner
+	if os.Getenv("DEV_RUNS") == "on" {
+		devRunner, err = newDevRunner(gw, kc, notifier, ghApp)
+		if err != nil {
+			return err
+		}
+		cfg.Dev = devRunner
+		slog.Info("dev runs", "repo", devRunner.Repo.(*github.DevRepo).App.Repo, "hours", devRunner.Cfg.Hours,
+			"daily_cap", devRunner.Cfg.DailyCap, "deadline", devRunner.Cfg.Deadline.String())
+	}
 	srv := &http.Server{
 		Addr:              env("LISTEN_ADDR", "0.0.0.0:8080"),
 		Handler:           server.New(gw, cfg),
@@ -192,6 +204,9 @@ func run() error {
 	}
 	if watcher != nil {
 		go watcher.Loop(ctx, time.Minute)
+	}
+	if devRunner != nil {
+		go devRunner.Loop(ctx, 30*time.Second)
 	}
 	errc := make(chan error, 3)
 	go func() { errc <- srv.ListenAndServe() }()
@@ -322,4 +337,38 @@ func probe(ctx context.Context, url string) (int, error) {
 	}
 	resp.Body.Close()
 	return resp.StatusCode, nil
+}
+
+// newDevRunner reads the dev budget a person set (deploy env, changed by PR).
+// The same GitHub App as experiment.pr, with its token narrowed to the
+// venture-loop repository and to what the dev runner needs.
+func newDevRunner(gw *gateway.Gateway, kc *kube.Client, n gateway.Notifier, exp *github.App) (*dev.Runner, error) {
+	hours, err := runs.ParseHours(env("DEV_HOURS", "6,7,8"))
+	if err != nil {
+		return nil, fmt.Errorf("DEV_HOURS: %w", err)
+	}
+	daily, err := strconv.Atoi(env("DEV_DAILY_CAP", "3"))
+	if err != nil || daily < 0 {
+		return nil, fmt.Errorf("DEV_DAILY_CAP: want a number >= 0")
+	}
+	deadline, err := time.ParseDuration(env("DEV_DEADLINE", "30m"))
+	if err != nil || deadline < 10*time.Minute {
+		return nil, fmt.Errorf("DEV_DEADLINE: want a duration of at least 10m")
+	}
+	repo := env("DEV_REPO", "dlddu/venture-loop")
+	app := &github.App{AppID: exp.AppID, InstallationID: exp.InstallationID, PrivateKey: exp.PrivateKey,
+		Repo: repo, HTTP: &http.Client{Timeout: 20 * time.Second}}
+	r := &dev.Runner{
+		GW:   gw,
+		Repo: &github.DevRepo{App: app, Owner: env("DEV_OWNER", "dlddu")},
+		Launcher: &kube.DevJobs{
+			C: kc, Namespace: env("AGENTS_NAMESPACE", "venture-loop-agents"), Image: os.Getenv("DEV_AGENT_IMAGE"),
+			Repo: "https://github.com/" + repo + ".git", ClaudeSecret: env("AGENT_CLAUDE_SECRET", "venture-loop-claude-code"),
+		},
+		Cfg: dev.Config{Loc: settle.KST, Hours: hours, DailyCap: daily, Deadline: deadline, Model: env("DEV_MODEL", "sonnet")},
+	}
+	if p, ok := n.(notify.Notifier); ok {
+		r.Push = p.Push
+	}
+	return r, nil
 }

@@ -82,6 +82,26 @@ spec:
             # image.yml 의 pin 이 deploy/ 전체에서 이 참조를 main SHA 로 고정한다.
             - name: AGENT_IMAGE
               value: ghcr.io/dlddu/venture-loop-agent:bootstrap
+            # 개발 에이전트(internal/dev). 예산(2026-12-13 사람 결정): 06–08시 KST 매시 한 번, 하루 3회,
+            # 회당 30분, 한 번에 하나, sonnet. 운영 에이전트와 같은 Claude 구독·같은 네임스페이스를 쓰되
+            # 시간대를 나눈다. 소유자가 쓰고 소유자가 agent:ready 를 붙인 이슈만 집는다. 쓰기 스위치가
+            # 꺼지면 멈춘다. PR 은 같은 GitHub App 이 venture-loop 레포로 좁힌 토큰으로 연다.
+            - name: DEV_RUNS
+              value: "on"
+            - name: DEV_HOURS
+              value: "6,7,8"
+            - name: DEV_DAILY_CAP
+              value: "3"
+            - name: DEV_DEADLINE
+              value: 30m
+            - name: DEV_MODEL
+              value: sonnet
+            - name: DEV_REPO
+              value: dlddu/venture-loop
+            - name: DEV_OWNER
+              value: dlddu
+            - name: DEV_AGENT_IMAGE
+              value: ghcr.io/dlddu/venture-loop-dev-agent:bootstrap
             # 금액 한도를 넘은 요청(예: 50달러 초과 상품)을 사람이 답하는 페이지. 이 포트는 Authelia 뒤의
             # IngressRoute(flux-cd-apps)로만 열리고, 네트워크 정책이 Traefik 말고는 들이지 않는다.
             - name: APPROVALS_LISTEN_ADDR

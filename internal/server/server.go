@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dlddu/venture-loop/internal/dev"
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/runs"
 	"github.com/dlddu/venture-loop/internal/smoke"
@@ -52,6 +53,8 @@ type Config struct {
 	// Runs is the agent runner; nil turns /admin/runs off and leaves run
 	// history out of the agents' history tool.
 	Runs Runs
+	// Dev is the dev runner; nil turns /admin/dev off.
+	Dev interface{ Runs() []dev.Run }
 	// Smoke is the post-deploy watcher; nil turns /admin/smoke off.
 	Smoke Smoke
 }
@@ -117,6 +120,17 @@ func New(gw *gateway.Gateway, cfg Config) http.Handler {
 	mux.HandleFunc("POST /admin/runs", s.adminOnly(s.postRun))
 	mux.HandleFunc("GET /admin/smoke", s.adminOnly(s.getSmoke))
 	mux.HandleFunc("POST /admin/smoke", s.adminOnly(s.postSmoke))
+	mux.HandleFunc("GET /admin/dev", s.adminOnly(func(w http.ResponseWriter, _ *http.Request) {
+		if s.cfg.Dev == nil {
+			http.Error(w, "dev runs are off", http.StatusServiceUnavailable)
+			return
+		}
+		out := s.cfg.Dev.Runs()
+		if out == nil {
+			out = []dev.Run{}
+		}
+		writeJSON(w, http.StatusOK, out)
+	}))
 	return mux
 }
 
