@@ -229,7 +229,7 @@ func run() error {
 	// IngressRoute behind Authelia (a network policy keeps everything else out).
 	var page *http.Server
 	if addr := os.Getenv("APPROVALS_LISTEN_ADDR"); addr != "" {
-		page = &http.Server{Addr: addr, Handler: approvals.New(gw).WithRuns(runner).WithQuestions(desk).WithVersion(version).
+		page = &http.Server{Addr: addr, Handler: approvals.New(gw).WithRuns(runner).WithDev(devRunner).WithQuestions(desk).WithVersion(version).
 			WithExperiments(&approvals.ExperimentSource{List: ghApp.Experiments, State: kc.Experiment, Domain: env("EXPERIMENTS_DOMAIN", "dlddu.dev")}), ReadHeaderTimeout: 10 * time.Second}
 		go func() { errc <- page.ListenAndServe() }()
 	}

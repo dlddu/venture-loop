@@ -10,7 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/dlddu/venture-loop/internal/dev"
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/github"
 	"github.com/dlddu/venture-loop/internal/kube"
@@ -151,5 +153,59 @@ func TestConsoleAnswersAQuestion(t *testing.T) {
 	}
 	if b := consoleGET(t, srv.URL, "owner"); !strings.Contains(b, "결정 대기 0건") || !strings.Contains(b, "<b>파일 기능 추가</b>") {
 		t.Fatal("answered question not shown as answered")
+	}
+}
+
+type devRepo struct{}
+
+func (devRepo) ReadyIssues(context.Context) ([]dev.Issue, error) {
+	return []dev.Issue{{Number: 25, Title: "t", Body: "b", Kind: "feature"}}, nil
+}
+func (devRepo) Labels(context.Context, int, []string, []string) error { return nil }
+func (devRepo) Comment(context.Context, int, string) error            { return nil }
+func (devRepo) OpenPR(context.Context, string, string, string, string, []dev.File) (int, string, string, error) {
+	return 40, "https://github.com/dlddu/venture-loop/pull/40", "head1", nil
+}
+func (devRepo) Push(context.Context, string, string, []dev.File) (string, error) { return "h", nil }
+func (devRepo) CI(context.Context, string) (dev.CI, error)                       { return dev.CI{}, nil }
+func (devRepo) PRState(context.Context, int) (bool, bool, error)                 { return false, false, nil }
+
+type devJobs struct{}
+
+func (devJobs) Start(context.Context, dev.Spec) error { return nil }
+func (devJobs) Check(context.Context, string) (dev.Status, error) {
+	return dev.Status{Done: true, ChecksOK: true, Report: "ok", Files: []dev.File{{Path: "a.go", ContentBase64: "eA=="}}}, nil
+}
+
+func TestConsoleShowsDevRuns(t *testing.T) {
+	g, _, _ := setup(t)
+	now := time.Date(2026, 12, 14, 6, 10, 0, 0, settle.KST)
+	r := &dev.Runner{GW: g, Repo: devRepo{}, Launcher: devJobs{}, Now: func() time.Time { return now },
+		Cfg: dev.Config{Loc: settle.KST, Hours: []int{6, 7}, DailyCap: 3, Deadline: time.Minute, Model: "sonnet"}}
+	r.Tick(context.Background())
+	r.Tick(context.Background())
+	if len(r.Runs()) != 1 {
+		t.Fatalf("runs: %+v", r.Runs())
+	}
+	srv := httptest.NewServer(New(g).WithDev(r))
+	defer srv.Close()
+	body := consoleGET(t, srv.URL, "owner")
+	for _, want := range []string{"개발 에이전트", "오늘 1/3회", `issues/25"`, `pull/40"`, "12-14 06:10", "pr"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("console lacks %q", want)
+		}
+	}
+	if strings.Contains(body, `action="/dev`) {
+		t.Error("dev section has a form")
+	}
+}
+
+func TestConsoleHidesDevWhenOff(t *testing.T) {
+	g, _, _ := setup(t)
+	var nilRunner *dev.Runner
+	srv := httptest.NewServer(New(g).WithDev(nilRunner))
+	defer srv.Close()
+	if body := consoleGET(t, srv.URL, "owner"); strings.Contains(body, "개발 에이전트") {
+		t.Error("dev section drawn without a runner")
 	}
 }

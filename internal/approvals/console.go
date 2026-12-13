@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dlddu/venture-loop/internal/dev"
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/questions"
 	"github.com/dlddu/venture-loop/internal/runs"
@@ -28,6 +29,12 @@ func (h *Handler) WithQuestions(d *questions.Desk) *Handler {
 // WithRuns adds the agent runner to the console (nil: runs are off).
 func (h *Handler) WithRuns(r *runs.Runner) *Handler {
 	h.runs = r
+	return h
+}
+
+// WithDev adds the dev agent's recent runs to the console, read only (nil: no section).
+func (h *Handler) WithDev(r *dev.Runner) *Handler {
+	h.dev = r
 	return h
 }
 
@@ -139,6 +146,14 @@ input[type=text]{flex:1;min-width:8rem;padding:.35rem} button{padding:.35rem .8r
 <pre>{{if .Result}}{{.Result}}{{else}}(보고 없음){{end}}</pre></details>
 {{else}}<p>아직 실행이 없다.</p>{{end}}
 {{else}}<p class="meta">꺼져 있다(AGENT_RUNS).</p>{{end}}
+{{if .Dev}}
+<h2>개발 에이전트</h2>
+<p class="meta">매일 {{.DevHours}}시 {{.DevZone}} · 오늘 {{.DevUsed}}/{{.DevCap}}회</p>
+{{if .DevList}}<table><tr><th>#</th><th>이슈</th><th>시도</th><th>시작</th><th>결과</th><th>PR</th></tr>
+{{range .DevList}}<tr><td>{{.Run}}</td><td><a href="https://github.com/dlddu/venture-loop/issues/{{.Issue}}" target="_blank" rel="noopener">#{{.Issue}}</a></td><td>{{.Attempt}}</td><td>{{kst .Started}}</td>
+<td>{{if .Outcome}}{{.Outcome}}{{else}}실행 중{{end}}</td><td>{{if .PR}}<a href="https://github.com/dlddu/venture-loop/pull/{{.PR}}" target="_blank" rel="noopener">#{{.PR}}</a>{{else}}—{{end}}</td></tr>{{end}}</table>
+{{else}}<p>아직 실행이 없다.</p>{{end}}
+{{end}}
 
 <h2>정산</h2>
 {{range .Settles}}<p class="meta">{{.Label}}</p>
@@ -220,6 +235,23 @@ func (h *Handler) renderConsole(w http.ResponseWriter, r *http.Request, msg stri
 		data["Used"] = h.runs.UsedToday()
 		data["Deadline"] = h.runs.Cfg.Deadline.String()
 		data["Model"] = h.runs.Cfg.Model
+	}
+	if h.dev != nil {
+		all := h.dev.Runs()
+		if len(all) > 5 {
+			all = all[len(all)-5:]
+		}
+		hours := make([]string, len(h.dev.Cfg.Hours))
+		for i, x := range h.dev.Cfg.Hours {
+			hours[i] = fmt.Sprint(x)
+		}
+		zone := "KST"
+		if h.dev.Cfg.Loc != nil {
+			zone = h.dev.Cfg.Loc.String()
+		}
+		data["Dev"], data["DevList"] = true, reverse(all)
+		data["DevHours"], data["DevZone"] = strings.Join(hours, "·"), zone
+		data["DevUsed"], data["DevCap"] = h.dev.UsedToday(), h.dev.Cfg.DailyCap
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := consolePage.Execute(w, data); err != nil {
