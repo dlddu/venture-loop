@@ -31,18 +31,33 @@ tools=(
 )
 # Files outside the work directory hold the run's tokens (environment, mcp.json): never read them.
 denied=(Bash Write Edit NotebookEdit "Read(//proc/**)" "Read(//home/agent/*.json)" "Read(//home/agent/.claude/**)")
-out="$HOME/out.json"; err="$HOME/err.log"
+events="$HOME/events.jsonl"; out="$HOME/out.json"; err="$HOME/err.log"
+# stream-json: every step goes to the pod log as it happens (Alloy ships running pods' logs to Loki),
+# shortened to one line each. The full event stream stays in the pod only.
 timeout --signal=TERM --kill-after=30 "${VL_TIMEOUT:-1680}" \
-  claude -p "$prompt" --model "$model" --output-format json \
+  claude -p "$prompt" --model "$model" --output-format stream-json --verbose \
     --mcp-config "$HOME/mcp.json" --strict-mcp-config --no-session-persistence \
     --allowedTools "${tools[@]}" --disallowedTools "${denied[@]}" \
-    >"$out" 2>"$err"
-rc=$?
+    2>"$err" | tee "$events" | jq --unbuffered -r '
+      def cut(n): if length > n then .[0:n] + "…" else . end;
+      def text: if type == "string" then . else tojson end;
+      if .type == "assistant" then
+        (.message.content[]? |
+          if .type == "text" then "say: " + (.text | gsub("\n"; " ") | cut(500))
+          elif .type == "tool_use" then "tool: " + .name + " " + (.input | tojson | cut(300))
+          else empty end)
+      elif .type == "user" then
+        (.message.content[]? | select(.type == "tool_result") |
+          "tool result" + (if .is_error then " (error)" else "" end) + ": " + (.content | text | gsub("\n"; " ") | cut(200)))
+      elif .type == "system" and .subtype == "init" then "start: model " + (.model // "?") + ", tools " + ((.tools // []) | length | tostring)
+      else empty end' 2>/dev/null
+rc=${PIPESTATUS[0]}
 cat "$err" >&2
+jq -c 'select(.type == "result")' "$events" 2>/dev/null | tail -n 1 > "$out" || true
 
 report=$(jq -c '{is_error, subtype, num_turns, duration_ms, total_cost_usd, result: ((.result // "") | .[0:4000])}' "$out" 2>/dev/null)
 if [ -z "$report" ]; then
-  report=$(jq -nc --arg r "$(tail -c 2000 "$out" "$err" 2>/dev/null)" '{is_error: true, result: $r}')
+  report=$(jq -nc --arg r "$(tail -c 2000 "$err" 2>/dev/null)" '{is_error: true, result: $r}')
 fi
 echo "VL_RESULT $report"
 

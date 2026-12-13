@@ -22,6 +22,7 @@ import (
 	"github.com/dlddu/venture-loop/internal/github"
 	"github.com/dlddu/venture-loop/internal/kube"
 	"github.com/dlddu/venture-loop/internal/ledger"
+	"github.com/dlddu/venture-loop/internal/metrics"
 	"github.com/dlddu/venture-loop/internal/notify"
 	"github.com/dlddu/venture-loop/internal/polar"
 	"github.com/dlddu/venture-loop/internal/runs"
@@ -169,7 +170,7 @@ func run() error {
 	if runner != nil {
 		go runner.Loop(ctx, 30*time.Second)
 	}
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() { errc <- srv.ListenAndServe() }()
 	// The owner's approval page, on its own port: reached only through the
 	// IngressRoute behind Authelia (a network policy keeps everything else out).
@@ -177,6 +178,13 @@ func run() error {
 	if addr := os.Getenv("APPROVALS_LISTEN_ADDR"); addr != "" {
 		page = &http.Server{Addr: addr, Handler: approvals.New(gw).WithRuns(runner).WithVersion(version), ReadHeaderTimeout: 10 * time.Second}
 		go func() { errc <- page.ListenAndServe() }()
+	}
+	// Prometheus metrics, on a port only Alloy may reach (network policy).
+	var metricsSrv *http.Server
+	if addr := os.Getenv("METRICS_LISTEN_ADDR"); addr != "" {
+		metricsSrv = &http.Server{Addr: addr, ReadHeaderTimeout: 10 * time.Second, Handler: metrics.Handler(metrics.Source{
+			GW: gw, Runs: runner, Webhooks: server.WebhookCounts, Version: version})}
+		go func() { errc <- metricsSrv.ListenAndServe() }()
 	}
 	select {
 	case err := <-errc:
@@ -189,6 +197,9 @@ func run() error {
 	defer cancel()
 	if page != nil {
 		page.Shutdown(shutdown)
+	}
+	if metricsSrv != nil {
+		metricsSrv.Shutdown(shutdown)
 	}
 	return srv.Shutdown(shutdown)
 }

@@ -42,3 +42,6 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
   - 도구: MCP `history`(이전 실행 보고와 최근 요청), `gateway_status`, `settlement`, `request_action`, 실험 레포 읽기 전용 사본, 웹 조회. 셸과 파일 쓰기는 없다.
   - 끝나면: 에이전트의 마지막 보고(`VL_RESULT` 줄)를 장부에 남기고 푸시한다. 구독 사용량 한도에 걸리면(종료 코드 75) 그날 남은 실행은 건너뛴다.
   - 쓰기 스위치가 꺼져 있으면 에이전트는 상황을 보고 계획만 남긴다.
+- 지표(`METRICS_LISTEN_ADDR`, 9090 `/metrics`, Alloy 만 접근): `venture_loop_build_info`, `_writes_enabled`, `_pending_approvals`, `_ledger_entries`, `_requests_total{action,verdict}`, `_action_results_total{action,result}`, `_webhooks_total{result}`(프로세스 시작 이후), `_agent_runs_total{outcome}`, `_agent_run_running`, `_agent_runs_today`, `_agent_runs_daily_cap`, `_agent_run_last_start/end_timestamp_seconds`, `_agent_run_cost_usd_total`, `_revenue_minor`·`_net_profit_minor`·`_orders{experiment,currency,window=30d|today}`. 웹훅 말고는 모두 장부에서 매번 계산한다. 알림 규칙은 infrastructure `grafana-alerting`.
+- 에이전트 로그: 실행의 단계마다(말, 도구 호출, 도구 결과) 한 줄씩 파드 로그로 내보내고, Alloy 가 Loki 로 보낸다(`{namespace="venture-loop-agents"}`).
+

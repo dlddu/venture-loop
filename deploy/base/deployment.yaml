@@ -79,6 +79,8 @@ spec:
             # IngressRoute(flux-cd-apps)로만 열리고, 네트워크 정책이 Traefik 말고는 들이지 않는다.
             - name: APPROVALS_LISTEN_ADDR
               value: 0.0.0.0:8081
+            - name: METRICS_LISTEN_ADDR
+              value: 0.0.0.0:9090
             - name: APPROVALS_URL
               value: https://venture-loop.llkm.nl/approvals
           # AGENT_TOKENS, ADMIN_TOKEN. 운영은 flux-cd-apps 의 ExternalSecret 이 만든다.
@@ -92,6 +94,9 @@ spec:
               containerPort: 8080
             - name: approvals
               containerPort: 8081
+            # Alloy 가 긁는다(flux-cd infrastructure/alloy). 네트워크 정책이 alloy 네임스페이스만 들인다.
+            - name: metrics
+              containerPort: 9090
           readinessProbe:
             httpGet:
               path: /healthz
