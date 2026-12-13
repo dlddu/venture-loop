@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/questions"
 	"github.com/dlddu/venture-loop/internal/runs"
 )
 
@@ -48,10 +49,25 @@ var tools = []map[string]any{
 	},
 	{
 		"name":        "history",
-		"description": "What happened before this run: the last agent runs with their final reports, and the last gateway requests (who asked what, the verdict, and whether it worked). Read it first so you continue the work instead of repeating it.",
+		"description": "What happened before this run: the last agent runs with their final reports, the last gateway requests (who asked what, the verdict, and whether it worked), and the questions to the owner with their answers. Read it first so you continue the work instead of repeating it, and follow any answer.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"runs":     map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "description": "Runs to show (default 5)."},
 			"requests": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Requests to show (default 30)."},
+		}},
+	},
+	{
+		"name":        "ask_owner",
+		"description": "Ask the owner a decision only a person may make (see CLAUDE.md: when to ask). The owner gets a push and answers on the console; the answer shows in history. Give 2-4 options with cost, risk and whether each can be undone, your recommendation and why, a deadline and the default taken if nobody answers (the safe one). At most 3 open questions.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"title", "context", "options", "recommend", "why", "default"}, "properties": map[string]any{
+			"title":   map[string]any{"type": "string", "description": "One line: what is being decided."},
+			"context": map[string]any{"type": "string", "description": "Why it needs a person, and what you found."},
+			"options": map[string]any{"type": "array", "minItems": 2, "maxItems": 4, "items": map[string]any{"type": "object", "required": []string{"label", "detail"},
+				"properties": map[string]any{"label": map[string]any{"type": "string"}, "detail": map[string]any{"type": "string", "description": "Cost, risk, can it be undone."}}}},
+			"recommend":      map[string]any{"type": "integer", "minimum": 1, "description": "Number (1-based) of the option you recommend."},
+			"why":            map[string]any{"type": "string", "description": "Why you recommend it."},
+			"default":        map[string]any{"type": "integer", "minimum": 1, "description": "Number (1-based) of the option taken if nobody answers by the deadline."},
+			"deadline_hours": map[string]any{"type": "integer", "minimum": 4, "maximum": 168, "description": "Default 48."},
+			"experiment":     map[string]any{"type": "string"},
 		}},
 	},
 	{
@@ -144,7 +160,24 @@ func (s *Server) callTool(agent, name string, args json.RawMessage) (any, *rpcEr
 		if s.cfg.Runs != nil {
 			out["runs"] = s.cfg.Runs.Recent(a.Runs)
 		}
+		if s.cfg.Questions != nil {
+			out["questions"] = s.cfg.Questions.Recent(10)
+		}
 		return toolResult(out, false), nil
+	case "ask_owner":
+		if s.cfg.Questions == nil {
+			return toolResult(map[string]string{"error": "questions are off"}, true), nil
+		}
+		var a questions.Ask
+		if err := json.Unmarshal(args, &a); err != nil {
+			return toolResult(map[string]string{"error": "invalid arguments: " + err.Error()}, true), nil
+		}
+		q, err := s.cfg.Questions.AskOwner(agent, a)
+		if err != nil {
+			return toolResult(map[string]string{"error": err.Error()}, true), nil
+		}
+		return toolResult(map[string]any{"question": q.ID, "deadline": q.Deadline, "default": q.Default,
+			"note": "The owner is notified (at 08:00 KST if asked at night). Leave this matter until history shows the answer; at the deadline the default is taken."}, false), nil
 	case "settlement":
 		var a struct{ Days int }
 		json.Unmarshal(args, &a)

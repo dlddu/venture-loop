@@ -73,6 +73,11 @@ runs=$(curl -fsS "$BASE/admin/runs" -H "Authorization: Bearer $ADMIN" | jq -r 't
 echo "ok  /admin/runs → array"
 tools=$(curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | jq -r '[.result.tools[].name] | sort | join(",")')
-[ "$tools" = "gateway_status,history,request_action,settlement" ] || { echo "::error::tools: $tools"; exit 1; }
+[ "$tools" = "ask_owner,gateway_status,history,request_action,settlement" ] || { echo "::error::tools: $tools"; exit 1; }
 echo "ok  MCP tools → $tools"
+q=$(curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_owner","arguments":{"title":"e2e 질문","context":"e2e","options":[{"label":"가","detail":"되돌릴 수 있음"},{"label":"나","detail":"안전"}],"recommend":1,"why":"e2e","default":2,"deadline_hours":4}}}' | jq -r '.result.structuredContent.question')
+[ "$q" -gt 0 ] 2>/dev/null || { echo "::error::ask_owner: $q"; exit 1; }
+hq=$(curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"history","arguments":{}}}' | jq -r '.result.structuredContent.questions[-1].title')
+[ "$hq" = "e2e 질문" ] || { echo "::error::history questions: $hq"; exit 1; }
+echo "ok  ask_owner → question $q, in history"
 echo "gateway e2e passed"

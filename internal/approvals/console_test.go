@@ -7,12 +7,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/github"
 	"github.com/dlddu/venture-loop/internal/kube"
+	"github.com/dlddu/venture-loop/internal/questions"
 	"github.com/dlddu/venture-loop/internal/settle"
 )
 
@@ -31,7 +33,7 @@ func consoleGET(t *testing.T, srvURL, u string) string {
 }
 
 func formToken(t *testing.T, body, action string) string {
-	m := regexp.MustCompile(`action="` + action + `">\s*<input type="hidden" name="token" value="([0-9a-f]+)"`).FindStringSubmatch(body)
+	m := regexp.MustCompile(`action="` + action + `"[^>]*>\s*<input type="hidden" name="token" value="([0-9a-f]+)"`).FindStringSubmatch(body)
 	if m == nil {
 		t.Fatalf("no form for %s", action)
 	}
@@ -117,5 +119,37 @@ func TestConsoleListsExperiments(t *testing.T) {
 	}
 	if strings.Contains(body, "quiet.dlddu.dev") {
 		t.Error("a private experiment got a link")
+	}
+}
+
+func TestConsoleAnswersAQuestion(t *testing.T) {
+	g, _, _ := setup(t)
+	desk := &questions.Desk{GW: g, Loc: kst}
+	srv := httptest.NewServer(New(g).WithQuestions(desk))
+	defer srv.Close()
+	q, err := desk.AskOwner("run-3", questions.Ask{Title: "파일 전달 방식", Context: "전달 수단이 없다", Why: "속이지 않으려고",
+		Options: []questions.Option{{Label: "파일 기능 추가", Detail: "되돌릴 수 있음"}, {Label: "도구형", Detail: "안전"}}, Recommend: 1, Default: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := consoleGET(t, srv.URL, "owner")
+	for _, want := range []string{"결정 대기 1건", "파일 전달 방식", "파일 기능 추가", "(추천)", "(기본값)", "속이지 않으려고"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("console lacks %q", want)
+		}
+	}
+	tok := formToken(t, body, "/questions/"+strconv.FormatInt(q.ID, 10))
+	if c := post(t, srv, "owner", "/questions/"+strconv.FormatInt(q.ID, 10), url.Values{"token": {tok}, "choice": {"1"}, "note": {"진행"}}, "https://evil.example"); c != http.StatusForbidden {
+		t.Fatalf("cross-site: %d", c)
+	}
+	if c := post(t, srv, "owner", "/questions/"+strconv.FormatInt(q.ID, 10), url.Values{"token": {tok}, "choice": {"1"}, "note": {"진행"}}, ""); c != http.StatusOK {
+		t.Fatalf("answer: %d", c)
+	}
+	got := desk.All()[0]
+	if got.Open() || got.Choice != 1 || got.By != "owner:owner" || got.Note != "진행" {
+		t.Fatalf("answer: %+v", got)
+	}
+	if b := consoleGET(t, srv.URL, "owner"); !strings.Contains(b, "결정 대기 0건") || !strings.Contains(b, "<b>파일 기능 추가</b>") {
+		t.Fatal("answered question not shown as answered")
 	}
 }
