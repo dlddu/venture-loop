@@ -39,6 +39,18 @@ type Executor interface {
 	Execute(ctx context.Context, id int64, req Request) (json.RawMessage, error)
 }
 
+// PersonOnly is implemented by executors whose approval must come from a
+// person looking at the request (experiment.delete): it goes to venture-loop's
+// own approval page, never to an approver that may answer by itself.
+type PersonOnly interface {
+	PersonOnly() bool
+}
+
+func personOnly(ex Executor) bool {
+	po, ok := ex.(PersonOnly)
+	return ok && po.PersonOnly()
+}
+
 // ActionResult is the ledger line written after an executor ran.
 type ActionResult struct {
 	RequestID  int64           `json:"request_id"`
@@ -268,8 +280,9 @@ func (g *Gateway) Handle(req Request) (Decision, error) {
 	if verdict == VerdictApproval {
 		// PocketAide's approval pushes by itself; a plain push only when it
 		// is not there to ask. Either way a person can decide at /admin/approvals.
-		if ownRoute(reason) {
-			// Money over a limit: venture-loop's own page, a push that links to it.
+		if ownRoute(reason) || personOnly(ex) {
+			// Money over a limit, or an action only a person may approve:
+			// venture-loop's own page, a push that links to it.
 			g.queueOwn(d)
 			if g.notifier != nil {
 				g.notifier.ApprovalRequested(d, req)

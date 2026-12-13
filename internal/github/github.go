@@ -51,10 +51,22 @@ type App struct {
 	HTTP *http.Client
 	Now  func() time.Time
 
-	mu      sync.Mutex
+	mu     sync.Mutex
+	tokens map[string]cachedToken
+}
+
+type cachedToken struct {
 	token   string
 	expires time.Time
 }
+
+// prPerms is what experiment.pr needs. experiment.delete adds commit statuses
+// (statusPerms) and asks for its own token, so an App without that permission
+// still opens ordinary PRs.
+var (
+	prPerms     = map[string]string{"contents": "write", "pull_requests": "write"}
+	statusPerms = map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write"}
+)
 
 func (a *App) now() time.Time {
 	if a.Now != nil {
@@ -115,13 +127,14 @@ func (a *App) jwt() (string, error) {
 	return signing + "." + enc.EncodeToString(sig), nil
 }
 
-// installationToken returns a token for Repo with contents and pull request
-// write, cached until five minutes before it expires.
-func (a *App) installationToken(ctx context.Context) (string, error) {
+// installationToken returns a token for Repo with the given permissions,
+// cached until five minutes before it expires.
+func (a *App) installationToken(ctx context.Context, perms map[string]string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.token != "" && a.now().Before(a.expires.Add(-5*time.Minute)) {
-		return a.token, nil
+	key, _ := json.Marshal(perms)
+	if c, ok := a.tokens[string(key)]; ok && a.now().Before(c.expires.Add(-5*time.Minute)) {
+		return c.token, nil
 	}
 	if !a.Configured() {
 		return "", errors.New("github app is not configured")
@@ -131,10 +144,7 @@ func (a *App) installationToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	_, name, _ := strings.Cut(a.Repo, "/")
-	body := map[string]any{
-		"repositories": []string{name},
-		"permissions":  map[string]string{"contents": "write", "pull_requests": "write"},
-	}
+	body := map[string]any{"repositories": []string{name}, "permissions": perms}
 	var out struct {
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
@@ -142,8 +152,11 @@ func (a *App) installationToken(ctx context.Context) (string, error) {
 	if err := a.call(ctx, j, http.MethodPost, "/app/installations/"+a.InstallationID()+"/access_tokens", body, &out); err != nil {
 		return "", fmt.Errorf("installation token: %w", err)
 	}
-	a.token, a.expires = out.Token, out.ExpiresAt
-	return a.token, nil
+	if a.tokens == nil {
+		a.tokens = map[string]cachedToken{}
+	}
+	a.tokens[string(key)] = cachedToken{out.Token, out.ExpiresAt}
+	return out.Token, nil
 }
 
 func (a *App) call(ctx context.Context, bearer, method, p string, body, out any) error {
@@ -189,7 +202,11 @@ func (a *App) call(ctx context.Context, bearer, method, p string, body, out any)
 }
 
 func (a *App) do(ctx context.Context, method, p string, body, out any) error {
-	tok, err := a.installationToken(ctx)
+	return a.doAs(ctx, prPerms, method, p, body, out)
+}
+
+func (a *App) doAs(ctx context.Context, perms map[string]string, method, p string, body, out any) error {
+	tok, err := a.installationToken(ctx, perms)
 	if err != nil {
 		return err
 	}
@@ -285,6 +302,11 @@ func parse(req gateway.Request) (Params, error) {
 		}
 		if n != 1 {
 			return p, fmt.Errorf("files[%d]: give exactly one of content, content_base64, delete", i)
+		}
+		if f.Delete && f.Path == "experiment.yaml" {
+			// Without experiment.yaml the platform removes the experiment and its
+			// namespace: that is experiment.delete, which a person approves.
+			return p, fmt.Errorf("files[%d]: deleting experiment.yaml removes the experiment; request %s instead", i, ActionDelete)
 		}
 		size := 0
 		switch {

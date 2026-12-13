@@ -113,6 +113,9 @@ func run() error {
 		HTTP:       &http.Client{Timeout: 20 * time.Second},
 	}
 	github.Register(gw, ghApp)
+	// experiment.delete: after a person approves on the approval page, the same
+	// App opens the removal PR with the approval status the repository requires.
+	github.RegisterDelete(gw, ghApp)
 	slog.Info("experiment.pr", "repo", ghApp.Repo, "app_configured", ghApp.Configured())
 	polar.Register(gw, &polar.Client{BaseURL: polarURL, Token: polarToken, HTTP: &http.Client{Timeout: 20 * time.Second}}, polar.LoadProducts(gw.Results()))
 	slog.Info("polar actions", "api", polarURL, "token_configured", polarToken() != "")
