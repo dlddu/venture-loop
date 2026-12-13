@@ -212,3 +212,13 @@ func TestPRRefusesBadRequestsBeforeCallingGitHub(t *testing.T) {
 		t.Fatalf("GitHub was called: %v", fake.calls)
 	}
 }
+
+func TestParseExperimentYAML(t *testing.T) {
+	e := parseExperimentYAML("name: freelance-forms\nhypothesis: >-\n  무료 견적서 생성기를 공개하면\n  일부가 후원한다.\npublic: true\n")
+	if e.Hypothesis != "무료 견적서 생성기를 공개하면 일부가 후원한다." || !e.Public {
+		t.Fatalf("%+v", e)
+	}
+	if e := parseExperimentYAML("name: x\nhypothesis: \"짧은 가설\"\n"); e.Hypothesis != "짧은 가설" || e.Public {
+		t.Fatalf("%+v", e)
+	}
+}
