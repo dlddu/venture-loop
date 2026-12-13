@@ -13,6 +13,8 @@ policy/*
 internal/gateway/decide.go
 # 장부
 internal/ledger/*
+# 무인 개발 자율 등급·에이전트 규칙 (등급을 올리는 것은 사람)
+.agent/*
 # 이 보호 장치 자체
 .github/protected-paths.txt
 .github/workflows/protected-paths.yml

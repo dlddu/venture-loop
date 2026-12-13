@@ -1,0 +1,30 @@
+name: 버그
+description: 개발 에이전트가 재현 테스트부터 쓰고 고친다. 재현 정보가 없으면 agent:stuck 으로 끝난다.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 무엇이 잘못됐나
+      description: 실제로 일어난 일. 로그·응답·장부 줄이 있으면 붙인다.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 재현 방법
+      description: 입력, 요청, 순서. 테스트로 옮길 수 있을 만큼 구체적으로.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대 동작
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: 짐작 가는 곳(선택)
+      description: 패키지·파일·함수.

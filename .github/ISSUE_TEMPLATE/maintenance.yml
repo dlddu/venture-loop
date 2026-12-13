@@ -1,0 +1,19 @@
+name: 유지보수
+description: 테스트 보강, 경고 제거, 깨진 빌드 수리, 일괄 변경. 의존성 업데이트는 여기서 하지 않는다.
+title: "chore: "
+labels: ["maintenance"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 종류
+      options: [테스트 보강, 경고·로그 정리, 깨진 빌드 수리, 일괄 변경, 기타]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 무엇을
+      description: 대상 파일·패키지와 끝난 상태.
+    validations:
+      required: true

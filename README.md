@@ -45,3 +45,11 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
 - 지표(`METRICS_LISTEN_ADDR`, 9090 `/metrics`, Alloy 만 접근): `venture_loop_build_info`, `_writes_enabled`, `_pending_approvals`, `_ledger_entries`, `_requests_total{action,verdict}`, `_action_results_total{action,result}`, `_webhooks_total{result}`(프로세스 시작 이후), `_agent_runs_total{outcome}`, `_agent_run_running`, `_agent_runs_today`, `_agent_runs_daily_cap`, `_agent_run_last_start/end_timestamp_seconds`, `_agent_run_cost_usd_total`, `_revenue_minor`·`_net_profit_minor`·`_orders{experiment,currency,window=30d|today}`. 웹훅 말고는 모두 장부에서 매번 계산한다. 알림 규칙은 infrastructure `grafana-alerting`.
 - 에이전트 로그: 실행의 단계마다(말, 도구 호출, 도구 결과) 한 줄씩 파드 로그로 내보내고, Alloy 가 Loki 로 보낸다(`{namespace="venture-loop-agents"}`).
 
+## 무인 개발 (플랫폼 코드)
+
+venture-loop 자신의 코드도 이슈 → 에이전트 → PR 로 고친다. 등급과 규칙은 `.agent/`(보호 경로)에 있다.
+
+- 등급: `.agent/autonomy.yml`. 작업 종류(bugfix·feature·maintenance)마다 L0~L3, 지금은 모두 **L0**(PR 까지 무인, 머지는 사람). `always_human` 경로는 등급과 관계없이 사람이 머지한다.
+- 에이전트 규칙: `.agent/RULES.md`(개발 에이전트의 CLAUDE.md).
+- 이슈 템플릿 3종(버그·기능 스펙·유지보수). 상태 라벨 `agent:ready` → `agent:working` → `agent:pr`, 막히면 `agent:stuck`, 사람 경로면 `agent:needs-human`. **`agent:ready` 는 레포 소유자가 쓴 이슈에 소유자가 붙인 것만** 유효하다. 다른 사람이 쓴 이슈는 소유자가 옮겨 적은 뒤 붙인다.
+

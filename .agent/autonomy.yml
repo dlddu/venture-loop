@@ -1,0 +1,42 @@
+# 무인 개발 자율 등급. 이 파일은 보호 경로다: 바꾸는 PR 은 review/manual-approval 이 있어야 머지된다.
+#
+# 등급(작업 종류마다):
+#   L0 제안          에이전트가 구현·검증·PR 까지. 머지는 사람.
+#   L1 저위험 자동 머지 필수 체크 통과 + 판정기 risk:low 면 자동 머지.
+#   L2 동작 변경 자동 머지 + 배포 후 스모크 실패 시 자동 되돌림.
+#   L3 완전 무인.
+# 새 레포·새 작업 종류는 L0 에서 시작한다(2026-12-13). 숫자는 설계 출발값이다.
+#
+# 올리는 조건(출발값): L0→L1 연속 20건 사람 수정 없이 승인. L1→L2 4주간 자동 머지 PR 의
+# 되돌림·후속 수정 5% 미만 + 홀드아웃 시나리오. L2→L3 8주간 같은 기준 + 자동 되돌림 리허설 1회 이상.
+# 내리는 조건: 자동 머지된 PR 이 장애나 되돌림을 일으키면 그 작업 종류를 즉시 한 단계 내린다.
+levels:
+  bugfix: L0
+  feature: L0
+  maintenance: L0
+
+# 등급과 관계없이 사람이 머지한다(판정기가 risk:human 을 붙이고 자동 머지를 켜지 않는다).
+# 패턴은 fnmatch, `*` 는 `/` 도 넘는다. .github/protected-paths.txt 의 경로는 따로 머지 자체를 막는다.
+always_human:
+  - "policy/*"
+  - "internal/gateway/*"      # 판정·승인·에이전트 토큰
+  - "internal/ledger/*"
+  - "internal/payments/*"     # 결제 웹훅
+  - "internal/polar/*"        # 상품·가격
+  - "internal/settle/*"       # 정산
+  - "internal/github/*"       # App 토큰 범위
+  - "internal/kube/*"         # 클러스터 권한·Job
+  - "internal/runs/*"         # 에이전트 예산
+  - "internal/dev/*"          # 개발 에이전트 실행
+  - "internal/smoke/*"        # 배포 확인·되돌림
+  - "agent/*"                 # 에이전트 지침·도구 허용 목록
+  - "deploy/*"                # 매니페스트·RBAC·네트워크
+  - "Dockerfile"
+  - ".github/*"
+  - ".agent/*"
+  - "go.mod"
+  - "go.sum"
+  - "scripts/check_protected_paths.py"
+
+# 이보다 큰 diff(추가+삭제 줄)는 저위험이 아니다.
+low_risk_max_diff_lines: 200
