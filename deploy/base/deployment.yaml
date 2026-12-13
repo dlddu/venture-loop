@@ -102,6 +102,9 @@ spec:
               value: dlddu
             - name: DEV_AGENT_IMAGE
               value: ghcr.io/dlddu/venture-loop-dev-agent:bootstrap
+            # 주간 리포트(internal/report): 월요일 09시 KST, venture-loop 이슈로. 지표 4개와 등급 후보.
+            - name: WEEKLY_REPORT
+              value: "on"
             # 금액 한도를 넘은 요청(예: 50달러 초과 상품)을 사람이 답하는 페이지. 이 포트는 Authelia 뒤의
             # IngressRoute(flux-cd-apps)로만 열리고, 네트워크 정책이 Traefik 말고는 들이지 않는다.
             - name: APPROVALS_LISTEN_ADDR

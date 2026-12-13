@@ -26,6 +26,7 @@ import (
 	"github.com/dlddu/venture-loop/internal/metrics"
 	"github.com/dlddu/venture-loop/internal/notify"
 	"github.com/dlddu/venture-loop/internal/polar"
+	"github.com/dlddu/venture-loop/internal/report"
 	"github.com/dlddu/venture-loop/internal/runs"
 	"github.com/dlddu/venture-loop/internal/server"
 	"github.com/dlddu/venture-loop/internal/settle"
@@ -207,6 +208,12 @@ func run() error {
 	}
 	if devRunner != nil {
 		go devRunner.Loop(ctx, 30*time.Second)
+		// The weekly report of the unattended loops, Monday 09:00 KST, as an issue (internal/report).
+		if os.Getenv("WEEKLY_REPORT") == "on" {
+			rep := &report.Reporter{GW: gw, GH: github.ReportGH{DevRepo: devRunner.Repo.(*github.DevRepo)},
+				Loc: settle.KST, Weekday: time.Monday, Hour: 9}
+			go rep.Loop(ctx, 10*time.Minute)
+		}
 	}
 	errc := make(chan error, 3)
 	go func() { errc <- srv.ListenAndServe() }()
