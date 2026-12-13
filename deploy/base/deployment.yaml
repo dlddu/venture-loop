@@ -57,6 +57,13 @@ spec:
               value: /var/run/secrets/github-app/GITHUB_APP_PRIVATE_KEY
             - name: EXPERIMENTS_REPO
               value: dlddu/venture-experiments
+            # 배포 확인(internal/smoke): 실험 변경 PR 이 머지되면 그 변경이 실제로 뜰 때까지 본다
+            # (deploy 브랜치 → Flux 적용 → Deployment 롤아웃 → 공개 실험은 5xx 아님). 기한 안에 안 뜨면
+            # experiments/<실험>/ 을 머지 전으로 되돌리는 PR 을 자동 머지로 연다. 새 실험은 일시정지.
+            - name: SMOKE
+              value: "on"
+            - name: SMOKE_DEADLINE
+              value: "20m"
             # 에이전트 실행(internal/runs). 예산(2026-12-12 사람 결정, 권장안): 새벽 02–05시 KST 매시
             # 한 번, 하루 4회, 회당 30분, 한 번에 하나, sonnet. Claude 구독 토큰을 쓰므로 돈이 아니라
             # 사용량 한도를 나눠 쓴다 — 한도에 걸리면 그날 남은 실행은 건너뛴다. 바꾸는 것은 이 값들의 PR.

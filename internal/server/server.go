@@ -32,6 +32,7 @@ import (
 
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/runs"
+	"github.com/dlddu/venture-loop/internal/smoke"
 )
 
 // Config holds the credentials the server checks.
@@ -51,6 +52,14 @@ type Config struct {
 	// Runs is the agent runner; nil turns /admin/runs off and leaves run
 	// history out of the agents' history tool.
 	Runs Runs
+	// Smoke is the post-deploy watcher; nil turns /admin/smoke off.
+	Smoke Smoke
+}
+
+// Smoke is what the server needs from the post-deploy watcher.
+type Smoke interface {
+	Track(pr int, experiment, by, reason string) error
+	Results() []smoke.Result
 }
 
 // Runs is what the server needs from the agent runner.
@@ -106,6 +115,8 @@ func New(gw *gateway.Gateway, cfg Config) http.Handler {
 	mux.HandleFunc("POST /admin/writes", s.adminOnly(s.postWrites))
 	mux.HandleFunc("GET /admin/runs", s.adminOnly(s.getRuns))
 	mux.HandleFunc("POST /admin/runs", s.adminOnly(s.postRun))
+	mux.HandleFunc("GET /admin/smoke", s.adminOnly(s.getSmoke))
+	mux.HandleFunc("POST /admin/smoke", s.adminOnly(s.postSmoke))
 	return mux
 }
 
@@ -283,4 +294,40 @@ func (s *Server) postRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, run)
+}
+
+func (s *Server) getSmoke(w http.ResponseWriter, _ *http.Request) {
+	if s.cfg.Smoke == nil {
+		http.Error(w, "smoke watcher is off", http.StatusServiceUnavailable)
+		return
+	}
+	out := s.cfg.Smoke.Results()
+	if out == nil {
+		out = []smoke.Result{}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// postSmoke asks the watcher to follow a PR it did not open (a person's
+// change, or a rehearsal of the revert).
+func (s *Server) postSmoke(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Smoke == nil {
+		http.Error(w, "smoke watcher is off", http.StatusServiceUnavailable)
+		return
+	}
+	var body struct {
+		PR         int    `json:"pr"`
+		Experiment string `json:"experiment"`
+		By         string `json:"by"`
+		Reason     string `json:"reason"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		http.Error(w, `want {"pr": 1, "experiment": "...", "by": "...", "reason": "..."}`, http.StatusBadRequest)
+		return
+	}
+	if err := s.cfg.Smoke.Track(body.PR, body.Experiment, body.By, body.Reason); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"tracking": body.PR, "experiment": body.Experiment})
 }

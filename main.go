@@ -28,6 +28,7 @@ import (
 	"github.com/dlddu/venture-loop/internal/runs"
 	"github.com/dlddu/venture-loop/internal/server"
 	"github.com/dlddu/venture-loop/internal/settle"
+	"github.com/dlddu/venture-loop/internal/smoke"
 	"github.com/dlddu/venture-loop/internal/snapshot"
 	"github.com/dlddu/venture-loop/policy"
 )
@@ -161,6 +162,22 @@ func run() error {
 	} else {
 		slog.Info("agent runs are off (AGENT_RUNS != on)")
 	}
+	// Post-deploy smoke: every experiment change is followed until it is live,
+	// and taken back when it is not (internal/smoke).
+	var watcher *smoke.Watcher
+	if os.Getenv("SMOKE") == "on" {
+		deadline, err := time.ParseDuration(env("SMOKE_DEADLINE", "20m"))
+		if err != nil || deadline < 5*time.Minute {
+			return fmt.Errorf("SMOKE_DEADLINE: want a duration of at least 5m")
+		}
+		watcher = &smoke.Watcher{GW: gw, Repo: ghApp, Cluster: kc, Probe: probe,
+			Domain: env("EXPERIMENTS_DOMAIN", "dlddu.dev"), Deadline: deadline, Window: 48 * time.Hour}
+		if p, ok := notifier.(notify.Notifier); ok {
+			watcher.Push = p.Push
+		}
+		cfg.Smoke = watcher
+		slog.Info("smoke watcher", "deadline", deadline.String(), "cluster", kc != nil)
+	}
 	srv := &http.Server{
 		Addr:              env("LISTEN_ADDR", "0.0.0.0:8080"),
 		Handler:           server.New(gw, cfg),
@@ -172,6 +189,9 @@ func run() error {
 	go pollApprovals(ctx, gw)
 	if runner != nil {
 		go runner.Loop(ctx, 30*time.Second)
+	}
+	if watcher != nil {
+		go watcher.Loop(ctx, time.Minute)
 	}
 	errc := make(chan error, 3)
 	go func() { errc <- srv.ListenAndServe() }()
@@ -287,4 +307,19 @@ func newRunner(gw *gateway.Gateway, kc *kube.Client, n gateway.Notifier) (*runs.
 		r.Push = p.Push
 	}
 	return r, nil
+}
+
+// probe is the smoke watcher's HTTP check of a public experiment.
+func probe(ctx context.Context, url string) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("User-Agent", "venture-loop-smoke")
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
 }
