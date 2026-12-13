@@ -264,3 +264,56 @@ func (c *Client) raw(ctx context.Context, path string) (string, error) {
 	}
 	return string(b), nil
 }
+
+// ExperimentState is how an experiment stands in the cluster.
+type ExperimentState struct {
+	// Suspended: Flux no longer applies it (experiment.pause).
+	Suspended bool
+	// Ready and Desired count the pods of its Deployments.
+	Ready, Desired int
+	// Found is false when Flux has no Kustomization for it yet.
+	Found bool
+}
+
+// Experiment reads an experiment's Flux Kustomization and Deployments, with
+// the same narrow rights experiment.pause uses.
+func (c *Client) Experiment(ctx context.Context, name string) (ExperimentState, error) {
+	if c == nil {
+		return ExperimentState{}, errors.New("not running in a cluster")
+	}
+	var ks struct {
+		Spec struct {
+			Suspend bool `json:"suspend"`
+		} `json:"spec"`
+	}
+	err := c.do(ctx, http.MethodGet, "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/venture-experiments/kustomizations/exp-"+name, "", nil, &ks)
+	if err != nil {
+		if strings.Contains(err.Error(), ": 404 ") || strings.Contains(err.Error(), ": 403 ") {
+			return ExperimentState{}, nil
+		}
+		return ExperimentState{}, err
+	}
+	st := ExperimentState{Found: true, Suspended: ks.Spec.Suspend}
+	var list struct {
+		Items []struct {
+			Spec struct {
+				Replicas *int `json:"replicas"`
+			} `json:"spec"`
+			Status struct {
+				ReadyReplicas int `json:"readyReplicas"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/apis/apps/v1/namespaces/exp-"+name+"/deployments", "", nil, &list); err != nil {
+		return st, nil
+	}
+	for _, d := range list.Items {
+		want := 1
+		if d.Spec.Replicas != nil {
+			want = *d.Spec.Replicas
+		}
+		st.Desired += want
+		st.Ready += d.Status.ReadyReplicas
+	}
+	return st, nil
+}

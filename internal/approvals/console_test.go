@@ -1,14 +1,19 @@
 package approvals
 
 import (
+	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/github"
+	"github.com/dlddu/venture-loop/internal/kube"
+	"github.com/dlddu/venture-loop/internal/settle"
 )
 
 func consoleGET(t *testing.T, srvURL, u string) string {
@@ -83,5 +88,34 @@ func TestConsolePauseGoesThroughTheGateway(t *testing.T) {
 	last := reqs[len(reqs)-1]
 	if last.Action != "experiment.pause" || last.Agent != "owner:owner" || last.Experiment != "shop" {
 		t.Fatalf("recorded: %+v", last)
+	}
+}
+
+func TestConsoleListsExperiments(t *testing.T) {
+	g, _, _ := setup(t)
+	g.RecordPayment(settle.PaymentRecord{WebhookID: "w1", Type: "order.paid", OrderID: "o1", Experiment: "shop", Currency: "usd", NetAmount: 700, TotalAmount: 700})
+	src := &ExperimentSource{Domain: "dlddu.dev",
+		List: func(context.Context) ([]github.Experiment, error) {
+			return []github.Experiment{{Name: "shop", Hypothesis: "후원 1건", Public: true}, {Name: "quiet"}, {Name: "new"}}, nil
+		},
+		State: func(_ context.Context, n string) (kube.ExperimentState, error) {
+			switch n {
+			case "shop":
+				return kube.ExperimentState{Found: true, Ready: 1, Desired: 1}, nil
+			case "quiet":
+				return kube.ExperimentState{Found: true, Suspended: true}, nil
+			}
+			return kube.ExperimentState{}, nil
+		}}
+	srv := httptest.NewServer(New(g).WithExperiments(src))
+	defer srv.Close()
+	body := consoleGET(t, srv.URL, "owner")
+	for _, want := range []string{"실험 3개", `href="https://shop.dlddu.dev"`, "후원 1건", "떠 있음 1/1", "일시정지", "배포 전", "7.00 USD"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("console lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "quiet.dlddu.dev") {
+		t.Error("a private experiment got a link")
 	}
 }

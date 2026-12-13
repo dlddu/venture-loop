@@ -99,6 +99,13 @@ input[type=text]{flex:1;min-width:8rem;padding:.35rem} button{padding:.35rem .8r
 <button class="{{if .Writes}}danger{{end}}">{{if .Writes}}끄기{{else}}켜기{{end}}</button></form>
 <p class="meta">꺼지면 쓰기 행동은 모두 거부되고 실험 일시정지만 된다.</p>
 
+<h2>실험 {{len .Experiments}}개</h2>
+{{if .Experiments}}<table><tr><th>실험</th><th>상태</th><th class="num">30일 매출</th><th class="num">순이익</th></tr>
+{{range .Experiments}}<tr><td>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .Hypothesis}}<div class="meta">{{short .Hypothesis 140}}</div>{{end}}</td>
+<td><span class="state {{.StateClass}}">{{.State}}</span></td>
+<td class="num">{{range .Lines}}{{money .Revenue .Currency}}<br>{{else}}—{{end}}</td><td class="num">{{range .Lines}}<b>{{money .NetProfit .Currency}}</b><br>{{else}}—{{end}}</td></tr>{{end}}</table>
+{{else}}<p class="meta">{{if .ExperimentsOn}}실험이 없거나 목록을 불러오지 못했다.{{else}}목록 기능이 꺼져 있다.{{end}}</p>{{end}}
+
 <h2>승인 대기 {{.Pending}}건</h2>
 <p><a href="/approvals">승인 페이지로</a></p>
 
@@ -136,22 +143,26 @@ type settleView struct {
 	Report settle.Report
 }
 
-func (h *Handler) console(w http.ResponseWriter, r *http.Request) { h.renderConsole(w, user(r), "") }
+func (h *Handler) console(w http.ResponseWriter, r *http.Request) { h.renderConsole(w, r, "") }
 
-func (h *Handler) renderConsole(w http.ResponseWriter, u, msg string) {
+func (h *Handler) renderConsole(w http.ResponseWriter, r *http.Request, msg string) {
+	u, ctx := user(r), r.Context()
 	st := h.gw.Status()
 	now := time.Now()
 	todayFrom, todayTo := settle.Day(now)
+	month := h.gw.Settle(now.AddDate(0, 0, -30), now)
 	data := map[string]any{
 		"User": u, "Now": now.In(kst).Format("2006-01-02 15:04"), "Version": h.version, "Msg": msg,
 		"Writes": st.WritesEnabled, "Forced": st.ForcedDisabled, "Pending": len(h.gw.Pending()),
 		"WritesToken": h.sign(u, "writes"), "RunsToken": h.sign(u, "runs"), "PauseToken": h.sign(u, "pause"),
 		"Settles": []settleView{
 			{"오늘", h.gw.Settle(todayFrom, todayTo)},
-			{"최근 30일", h.gw.Settle(now.AddDate(0, 0, -30), now)},
+			{"최근 30일", month},
 		},
-		"Requests": reverse(h.gw.RecentRequests(30)),
-		"Runs":     h.runs != nil,
+		"Requests":      reverse(h.gw.RecentRequests(30)),
+		"Runs":          h.runs != nil,
+		"Experiments":   h.experimentRows(ctx, month),
+		"ExperimentsOn": h.experiments != nil,
 	}
 	if h.runs != nil {
 		all := h.runs.Runs()
@@ -194,16 +205,16 @@ func (h *Handler) postWrites(w http.ResponseWriter, r *http.Request) {
 	}
 	u, reason := user(r), reasonOf(r)
 	if reason == "" {
-		h.renderConsole(w, u, "사유를 적어야 한다.")
+		h.renderConsole(w, r, "사유를 적어야 한다.")
 		return
 	}
 	enabled := r.PostForm.Get("enabled") == "true"
 	if err := h.gw.SetWrites(enabled, "owner:"+u, reason); err != nil {
-		h.renderConsole(w, u, "바꾸지 못했다: "+err.Error())
+		h.renderConsole(w, r, "바꾸지 못했다: "+err.Error())
 		return
 	}
 	slog.Warn("write switch changed on the console", "enabled", enabled, "by", u)
-	h.renderConsole(w, u, map[bool]string{true: "쓰기 스위치를 켰다.", false: "쓰기 스위치를 껐다."}[enabled])
+	h.renderConsole(w, r, map[bool]string{true: "쓰기 스위치를 켰다.", false: "쓰기 스위치를 껐다."}[enabled])
 }
 
 func (h *Handler) postRun(w http.ResponseWriter, r *http.Request) {
@@ -212,19 +223,19 @@ func (h *Handler) postRun(w http.ResponseWriter, r *http.Request) {
 	}
 	u, reason := user(r), reasonOf(r)
 	if h.runs == nil {
-		h.renderConsole(w, u, "에이전트 실행이 꺼져 있다.")
+		h.renderConsole(w, r, "에이전트 실행이 꺼져 있다.")
 		return
 	}
 	if reason == "" {
-		h.renderConsole(w, u, "사유를 적어야 한다.")
+		h.renderConsole(w, r, "사유를 적어야 한다.")
 		return
 	}
 	run, err := h.runs.StartNow(r.Context(), "owner:"+u+": "+reason)
 	if err != nil {
-		h.renderConsole(w, u, "시작하지 않았다: "+err.Error())
+		h.renderConsole(w, r, "시작하지 않았다: "+err.Error())
 		return
 	}
-	h.renderConsole(w, u, fmt.Sprintf("실행 #%d 시작(%s). 끝나면 푸시가 온다.", run.Run, run.Job))
+	h.renderConsole(w, r, fmt.Sprintf("실행 #%d 시작(%s). 끝나면 푸시가 온다.", run.Run, run.Job))
 }
 
 func (h *Handler) postPause(w http.ResponseWriter, r *http.Request) {
@@ -234,17 +245,17 @@ func (h *Handler) postPause(w http.ResponseWriter, r *http.Request) {
 	u, reason := user(r), reasonOf(r)
 	exp := strings.TrimSpace(r.PostForm.Get("experiment"))
 	if reason == "" || exp == "" {
-		h.renderConsole(w, u, "실험 이름과 사유를 적어야 한다.")
+		h.renderConsole(w, r, "실험 이름과 사유를 적어야 한다.")
 		return
 	}
 	d, err := h.gw.Handle(gateway.Request{Agent: "owner:" + u, Action: "experiment.pause", Experiment: exp, Reason: reason})
 	if err != nil {
-		h.renderConsole(w, u, "기록하지 못해 하지 않았다: "+err.Error())
+		h.renderConsole(w, r, "기록하지 못해 하지 않았다: "+err.Error())
 		return
 	}
 	msg := fmt.Sprintf("#%d 일시정지 %s: %s / %s", d.ID, exp, d.Verdict, d.Outcome)
 	if d.Detail != "" {
 		msg += " (" + d.Detail + ")"
 	}
-	h.renderConsole(w, u, msg)
+	h.renderConsole(w, r, msg)
 }

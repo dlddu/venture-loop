@@ -438,3 +438,72 @@ func (a *App) enableAutoMerge(ctx context.Context, prNode string) error {
 	}
 	return nil
 }
+
+// Experiment is one experiment as its experiment.yaml on main says.
+type Experiment struct {
+	Name       string
+	Hypothesis string
+	Public     bool
+}
+
+// Experiments lists experiments/*/experiment.yaml on the repository's main.
+func (a *App) Experiments(ctx context.Context) ([]Experiment, error) {
+	var dirs []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	repo := "/repos/" + a.Repo + "/contents/experiments"
+	if err := a.do(ctx, http.MethodGet, repo+"?ref=main", nil, &dirs); err != nil {
+		return nil, err
+	}
+	var out []Experiment
+	for _, d := range dirs {
+		if d.Type != "dir" || !experimentName.MatchString(d.Name) {
+			continue
+		}
+		var f struct {
+			Content string `json:"content"`
+		}
+		if err := a.do(ctx, http.MethodGet, repo+"/"+d.Name+"/experiment.yaml?ref=main", nil, &f); err != nil {
+			out = append(out, Experiment{Name: d.Name})
+			continue
+		}
+		raw, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
+		e := parseExperimentYAML(string(raw))
+		e.Name = d.Name
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// parseExperimentYAML reads the two keys the console shows. experiment.yaml is
+// flat (name, hypothesis, public), with hypothesis often a folded block (>-).
+func parseExperimentYAML(s string) Experiment {
+	var e Experiment
+	lines := strings.Split(s, "\n")
+	for i := 0; i < len(lines); i++ {
+		key, val, ok := strings.Cut(lines[i], ":")
+		if !ok || strings.HasPrefix(key, " ") {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		switch strings.TrimSpace(key) {
+		case "public":
+			e.Public = val == "true"
+		case "hypothesis":
+			if strings.HasPrefix(val, ">") || strings.HasPrefix(val, "|") {
+				var parts []string
+				for i+1 < len(lines) && (strings.HasPrefix(lines[i+1], " ") || strings.TrimSpace(lines[i+1]) == "") {
+					i++
+					if t := strings.TrimSpace(lines[i]); t != "" {
+						parts = append(parts, t)
+					}
+				}
+				e.Hypothesis = strings.Join(parts, " ")
+			} else {
+				e.Hypothesis = strings.Trim(val, `"'`)
+			}
+		}
+	}
+	return e
+}

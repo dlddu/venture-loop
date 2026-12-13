@@ -30,11 +30,12 @@ import (
 
 // Handler serves GET /approvals and POST /approvals/{id}.
 type Handler struct {
-	gw      *gateway.Gateway
-	key     []byte // signs the per-request form token; new on every start
-	mux     *http.ServeMux
-	runs    *runs.Runner
-	version string
+	gw          *gateway.Gateway
+	key         []byte // signs the per-request form token; new on every start
+	mux         *http.ServeMux
+	runs        *runs.Runner
+	experiments *ExperimentSource
+	version     string
 }
 
 // WithVersion shows the running version on the console.
