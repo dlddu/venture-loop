@@ -75,7 +75,14 @@ func (c *Client) Rollout(ctx context.Context, name string) (smoke.Rollout, error
 		// Old pods still running (Replicas > want) mean the rollout is not over.
 		if st.ObservedGeneration < d.Metadata.Generation || st.UpdatedReplicas < want || st.AvailableReplicas < want || st.Replicas > want {
 			out.RolledOut = false
-			waiting = append(waiting, fmt.Sprintf("%s updated %d/%d available %d/%d", d.Metadata.Name, st.UpdatedReplicas, want, st.AvailableReplicas, want))
+			msg := fmt.Sprintf("%s updated %d/%d available %d/%d", d.Metadata.Name, st.UpdatedReplicas, want, st.AvailableReplicas, want)
+			if st.ObservedGeneration < d.Metadata.Generation {
+				msg += fmt.Sprintf(", observed generation %d/%d", st.ObservedGeneration, d.Metadata.Generation)
+			}
+			if st.Replicas > want {
+				msg += fmt.Sprintf(", %d pods (old still running)", st.Replicas)
+			}
+			waiting = append(waiting, msg)
 		}
 	}
 	if len(waiting) > 0 {
