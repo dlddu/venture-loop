@@ -246,6 +246,17 @@ func (r *Runner) Runs() []Run {
 	return runs
 }
 
+// UsedToday counts today's dev runs against the daily cap (the budget's count).
+func (r *Runner) UsedToday() int {
+	n := 0
+	for _, run := range r.Runs() {
+		if run.Outcome != OutcomeNotStart && r.sameDay(run.Started, r.now()) {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *Runner) sameDay(a, b time.Time) bool {
 	ya, ma, da := a.In(r.Cfg.Loc).Date()
 	yb, mb, db := b.In(r.Cfg.Loc).Date()

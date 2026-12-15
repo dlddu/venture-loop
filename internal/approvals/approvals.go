@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dlddu/venture-loop/internal/dev"
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/questions"
 	"github.com/dlddu/venture-loop/internal/runs"
@@ -35,6 +36,7 @@ type Handler struct {
 	key         []byte // signs the per-request form token; new on every start
 	mux         *http.ServeMux
 	runs        *runs.Runner
+	dev         *dev.Runner
 	questions   *questions.Desk
 	experiments *ExperimentSource
 	version     string
