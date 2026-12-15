@@ -100,6 +100,7 @@ type Spec struct {
 	Run      int64
 	Job      string
 	Issue    int
+	Title    string // the issue's title; becomes the PR title
 	Attempt  int
 	Branch   string // empty: start from main
 	Task     string // the prompt: issue text, kind, CI failure for a fix run
@@ -140,6 +141,7 @@ type event struct {
 	Run      int64     `json:"run,omitempty"`
 	Job      string    `json:"job,omitempty"`
 	Issue    int       `json:"issue"`
+	Title    string    `json:"title,omitempty"`
 	Attempt  int       `json:"attempt,omitempty"`
 	Branch   string    `json:"branch,omitempty"`
 	PR       int       `json:"pr,omitempty"`
@@ -181,6 +183,7 @@ type Run struct {
 	Run     int64     `json:"run"`
 	Job     string    `json:"job"`
 	Issue   int       `json:"issue"`
+	Title   string    `json:"title,omitempty"`
 	Attempt int       `json:"attempt"`
 	Branch  string    `json:"branch,omitempty"`
 	Started time.Time `json:"started"`
@@ -209,7 +212,7 @@ func (r *Runner) state() ([]Run, map[int]*track) {
 		}
 		switch ev.Op {
 		case "start":
-			byID[ev.Run] = &Run{Run: ev.Run, Job: ev.Job, Issue: ev.Issue, Attempt: ev.Attempt, Branch: ev.Branch, Started: ev.At}
+			byID[ev.Run] = &Run{Run: ev.Run, Job: ev.Job, Issue: ev.Issue, Title: ev.Title, Attempt: ev.Attempt, Branch: ev.Branch, Started: ev.At}
 			order = append(order, ev.Run)
 		case "end":
 			if run := byID[ev.Run]; run != nil {
@@ -331,7 +334,7 @@ func (r *Runner) Tick(ctx context.Context) {
 		if t := tracks[is.Number]; t != nil && !t.final {
 			continue // already has a PR in flight
 		}
-		r.start(ctx, runs, Spec{Issue: is.Number, Attempt: 1, Task: taskFor(is)})
+		r.start(ctx, runs, Spec{Issue: is.Number, Title: is.Title, Attempt: 1, Task: taskFor(is)})
 		return
 	}
 }
@@ -395,6 +398,15 @@ func clip(s string, n int) string {
 	return s[:n] + "\n…(잘림)"
 }
 
+// oneLine makes a single-line title of at most n runes, ending in "…" if cut.
+func oneLine(s string, n int) string {
+	rs := []rune(strings.Join(strings.Fields(s), " "))
+	if len(rs) <= n {
+		return string(rs)
+	}
+	return string(rs[:n-1]) + "…"
+}
+
 func (r *Runner) record(ev event) {
 	ev.At = r.now()
 	if _, err := r.GW.Record(EntryRun, ev); err != nil {
@@ -416,7 +428,7 @@ func (r *Runner) start(ctx context.Context, runs []Run, s Spec) {
 	s.Run = nextID(runs)
 	s.Job = "dev-run-" + strconv.FormatInt(s.Run, 10)
 	s.Model, s.Deadline = r.Cfg.Model, r.Cfg.Deadline
-	r.record(event{Op: "start", Run: s.Run, Job: s.Job, Issue: s.Issue, Attempt: s.Attempt, Branch: s.Branch})
+	r.record(event{Op: "start", Run: s.Run, Job: s.Job, Issue: s.Issue, Title: s.Title, Attempt: s.Attempt, Branch: s.Branch})
 	if s.Attempt == 1 {
 		r.Repo.Labels(ctx, s.Issue, []string{LabelWorking}, []string{LabelReady, LabelStuck})
 	}
@@ -469,8 +481,8 @@ func (r *Runner) finish(ctx context.Context, run Run) {
 	if run.Attempt == 1 {
 		branch := fmt.Sprintf("agent/issue-%d-run-%d", run.Issue, run.Run)
 		title := fmt.Sprintf("agent: #%d", run.Issue)
-		if first := firstLine(body, "요약:"); first != "" {
-			title = fmt.Sprintf("agent(#%d): %s", run.Issue, clip(first, 150))
+		if t := oneLine(run.Title, 120); t != "" {
+			title = fmt.Sprintf("agent(#%d): %s", run.Issue, t)
 		}
 		prBody := fmt.Sprintf("Closes #%d\n\n%s\n\n---\nventure-loop 개발 실행 #%d (기준 %s). 머지는 `.agent/autonomy.yml` 등급과 판정기를 따른다.",
 			run.Issue, body, run.Run, short(st.Base))
@@ -509,15 +521,6 @@ func (r *Runner) stuck(ctx context.Context, issue int, why string) {
 	r.Repo.Labels(ctx, issue, []string{LabelStuck}, []string{LabelWorking, LabelReady})
 	r.Repo.Comment(ctx, issue, "agent:stuck — 사람이 분류한다(스펙 보강 / 작게 쪼개기 / 직접 처리 / 버리기).\n\n"+why)
 	r.push(fmt.Sprintf("개발 에이전트: 이슈 #%d 막힘", issue), clip(why, 300))
-}
-
-func firstLine(body, prefix string) string {
-	for _, l := range strings.Split(body, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(l), prefix) {
-			return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), prefix))
-		}
-	}
-	return ""
 }
 
 func short(sha string) string {
