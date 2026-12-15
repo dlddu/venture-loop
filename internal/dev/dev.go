@@ -148,6 +148,7 @@ type event struct {
 	Error    string    `json:"error,omitempty"`
 	CostUSD  float64   `json:"cost_usd,omitempty"`
 	ExitCode int       `json:"exit_code,omitempty"`
+	Retry    bool      `json:"retry,omitempty"` // ended without a report and was put back to ready
 }
 
 // Runner keeps the dev budget and follows its PRs.
@@ -189,6 +190,7 @@ type Run struct {
 	PR      int       `json:"pr,omitempty"`
 	Head    string    `json:"head,omitempty"`
 	Error   string    `json:"error,omitempty"`
+	Retry   bool      `json:"retry,omitempty"`
 }
 
 // track is an issue's PR as the runner follows it.
@@ -213,7 +215,7 @@ func (r *Runner) state() ([]Run, map[int]*track) {
 			order = append(order, ev.Run)
 		case "end":
 			if run := byID[ev.Run]; run != nil {
-				run.Ended, run.Outcome, run.PR, run.Head, run.Error = ev.At, ev.Outcome, ev.PR, ev.Head, ev.Error
+				run.Ended, run.Outcome, run.PR, run.Head, run.Error, run.Retry = ev.At, ev.Outcome, ev.PR, ev.Head, ev.Error, ev.Retry
 			}
 			if ev.Outcome == OutcomePR {
 				tracks[ev.Issue] = &track{issue: ev.Issue, pr: ev.PR, attempt: ev.Attempt, branch: ev.Branch, head: ev.Head}
@@ -452,6 +454,13 @@ func (r *Runner) finish(ctx context.Context, run Run) {
 		end.Outcome = OutcomeNoChange
 	}
 	if end.Outcome != "" {
+		if r.retryable(run, end.Outcome, st) {
+			end.Retry = true
+			r.record(end)
+			r.Repo.Labels(ctx, run.Issue, []string{LabelReady}, []string{LabelWorking})
+			r.Repo.Comment(ctx, run.Issue, fmt.Sprintf("보고 없이 실패 — 한 번 다시. 개발 실행 #%d(%s)", run.Run, end.Outcome))
+			return
+		}
 		r.record(end)
 		if end.Outcome == OutcomeLimit {
 			// Not the issue's fault: it waits for tomorrow's budget.
@@ -503,6 +512,27 @@ func (r *Runner) finish(ctx context.Context, run Run) {
 	end.Outcome, end.PR, end.Head = OutcomePR, t.pr, head
 	r.record(end)
 	r.Repo.Comment(ctx, run.Issue, fmt.Sprintf("CI 수정을 #%d 에 올렸다(시도 %d).\n\n%s", t.pr, run.Attempt, clip(body, 3000)))
+}
+
+// retryable says whether a first attempt that failed or was lost without any
+// agent report (an infrastructure fault, not the agent's work) gets one more
+// run. The retry is used up when the issue's previous first attempt was one.
+func (r *Runner) retryable(run Run, outcome string, st Status) bool {
+	if run.Attempt != 1 || (outcome != OutcomeFailed && outcome != OutcomeLost) {
+		return false
+	}
+	if strings.TrimSpace(st.Report) != "" || st.Base != "" {
+		return false
+	}
+	runs, _ := r.state()
+	for i := len(runs) - 1; i >= 0; i-- {
+		p := runs[i]
+		if p.Issue != run.Issue || p.Attempt != 1 || p.Run >= run.Run || p.Outcome == OutcomeNotStart {
+			continue
+		}
+		return !p.Retry
+	}
+	return true
 }
 
 func (r *Runner) stuck(ctx context.Context, issue int, why string) {

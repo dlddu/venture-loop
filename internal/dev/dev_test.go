@@ -201,7 +201,7 @@ func TestNoPRWhenChecksFailOrNothingChanged(t *testing.T) {
 	for name, st := range map[string]Status{
 		"checks":    {Done: true, ChecksOK: false, Files: []File{{Path: "a.go", ContentBase64: "eA=="}}},
 		"no change": {Done: true, ChecksOK: true},
-		"failed":    {Done: true, Outcome: OutcomeFailed},
+		"failed":    {Done: true, Outcome: OutcomeFailed, Report: "요약: 검사 도중 죽음"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t)
@@ -253,5 +253,45 @@ func TestBudget(t *testing.T) {
 	}
 	if len(e.jobs.started) != 3 {
 		t.Fatalf("daily cap 3: %d", len(e.jobs.started))
+	}
+}
+
+func TestReportlessFailureRetriesOnceThenStuck(t *testing.T) {
+	for _, outcome := range []string{OutcomeFailed, OutcomeLost} {
+		t.Run(outcome, func(t *testing.T) {
+			e := setup(t)
+			e.tick()
+			e.jobs.status = Status{Done: true, Outcome: outcome}
+			e.tick()
+			if !e.repo.on[5][LabelReady] || e.repo.on[5][LabelStuck] || len(e.pushes) != 0 {
+				t.Fatalf("back to ready: %v", e.repo.labels[5])
+			}
+			if c := e.repo.comments[5]; len(c) != 1 || !strings.Contains(c[0], "보고 없이 실패 — 한 번 다시") {
+				t.Fatalf("comments: %v", c)
+			}
+			e.jobs.status = Status{}
+			e.tick()
+			if len(e.jobs.started) != 2 || e.jobs.started[1].Issue != 5 || e.jobs.started[1].Attempt != 1 {
+				t.Fatalf("restart: %+v", e.jobs.started)
+			}
+			e.jobs.status = Status{Done: true, Outcome: outcome}
+			e.tick()
+			if !e.repo.on[5][LabelStuck] || e.repo.on[5][LabelReady] {
+				t.Fatalf("second failure is stuck: %v", e.repo.labels[5])
+			}
+			if n := e.r.UsedToday(); n != 2 {
+				t.Fatalf("retry counts against the cap: %d", n)
+			}
+		})
+	}
+}
+
+func TestFailureWithReportIsStuckAtOnce(t *testing.T) {
+	e := setup(t)
+	e.tick()
+	e.jobs.status = Status{Done: true, Outcome: OutcomeFailed, Base: "b"}
+	e.tick()
+	if !e.repo.on[5][LabelStuck] {
+		t.Fatalf("labels: %v", e.repo.labels[5])
 	}
 }
