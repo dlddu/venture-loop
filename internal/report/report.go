@@ -239,9 +239,24 @@ func (r *Reporter) Build(ctx context.Context, now time.Time) (string, error) {
 	}
 	smoke := map[string]int{}
 	smokeAll := map[string]int{}
+	// PRs registered through smoke_track are rehearsals or a person's PRs, not the operating agent's
+	manual := map[int]bool{}
+	for _, e := range r.GW.EntriesOf("smoke_track") {
+		var t smokeResult
+		if json.Unmarshal(e.Data, &t) == nil && t.PR > 0 {
+			manual[t.PR] = true
+		}
+	}
+	manualReverts := 0
 	for _, e := range r.GW.EntriesOf("smoke_result") {
 		var s smokeResult
 		if json.Unmarshal(e.Data, &s) != nil {
+			continue
+		}
+		if manual[s.PR] {
+			if s.Outcome == "revert" && in(e.Time) {
+				manualReverts++
+			}
 			continue
 		}
 		smokeAll[s.Outcome]++
@@ -285,6 +300,9 @@ func (r *Reporter) Build(ctx context.Context, now time.Time) (string, error) {
 	shipped := smokeAll["pass"] + smokeAll["revert"] + smokeAll["pause"]
 	defects := smokeAll["revert"] + smokeAll["pause"]
 	fmt.Fprintf(&b, "- 누적 배포 확인 실패율: %s (기준 %.0f%% 미만)\n", ratio(defects, shipped), defectLimit*100)
+	if manualReverts > 0 {
+		fmt.Fprintf(&b, "- 리허설·수동 등록: 되돌림 %d (위 숫자와 실패율에서 뺐다)\n", manualReverts)
+	}
 	if smoke["revert"] > 0 || smoke["pause"] > 0 {
 		b.WriteString("- **되돌림·일시정지가 있었다**: 그 실험 변경을 보고, 원인이 반복되면 PLAYBOOK·검사 규칙에 넣는다.\n")
 	}
