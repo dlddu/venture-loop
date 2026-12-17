@@ -30,6 +30,38 @@ func (f *fakeGH) CreateIssue(ctx context.Context, title, body string, labels []s
 	return 77, nil
 }
 
+func TestWeeklyReportExcludesRehearsal(t *testing.T) {
+	pol, _ := policy.Load()
+	l, err := ledger.Open(filepath.Join(t.TempDir(), "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	g, _ := gateway.New(pol, l, nil, false)
+	now := time.Now().Add(time.Hour)
+	g.Record("smoke_track", map[string]any{"pr": 7, "experiment": "x", "by": "owner", "reason": "smoke revert rehearsal"})
+	g.Record("smoke_result", map[string]any{"pr": 7, "experiment": "x", "outcome": "revert"})
+	g.Record("smoke_result", map[string]any{"pr": 8, "experiment": "x", "outcome": "pass"})
+	g.Record("smoke_result", map[string]any{"pr": 9, "experiment": "x", "outcome": "pass"})
+	r := &Reporter{GW: g, GH: &fakeGH{}, Loc: settle.KST}
+	body, err := r.Build(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"통과 2, 되돌림 0, 일시정지 0",
+		"누적 배포 확인 실패율: 0/2 (0%)",
+		"리허설·수동 등록: 되돌림 1",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "되돌림·일시정지가 있었다") {
+		t.Errorf("rehearsal flagged as defect:\n%s", body)
+	}
+}
+
 func TestWeeklyReport(t *testing.T) {
 	pol, _ := policy.Load()
 	l, err := ledger.Open(filepath.Join(t.TempDir(), "ledger.jsonl"))
