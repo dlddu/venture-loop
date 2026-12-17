@@ -29,6 +29,7 @@ always_human:
   - "internal/runs/*"         # 에이전트 예산
   - "internal/dev/*"          # 개발 에이전트 실행
   - "internal/smoke/*"        # 배포 확인·되돌림
+  - "internal/report/*"       # 주간 리포트: 등급을 올리는 근거라 에이전트가 자기 지표를 바꾸면 안 된다
   - "agent/*"                 # 에이전트 지침·도구 허용 목록
   - "deploy/*"                # 매니페스트·RBAC·네트워크
   - "Dockerfile"
@@ -37,6 +38,7 @@ always_human:
   - "go.mod"
   - "go.sum"
   - "scripts/check_protected_paths.py"
+  - "scripts/agent_risk.py"   # 이 판정기 자체
 
 # 이보다 큰 diff(추가+삭제 줄)는 저위험이 아니다.
 low_risk_max_diff_lines: 200
