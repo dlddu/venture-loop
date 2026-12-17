@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dlddu/venture-loop/internal/dev"
 )
@@ -281,4 +283,65 @@ func (d *DevRepo) PRState(ctx context.Context, number int) (bool, bool, error) {
 		return false, false, err
 	}
 	return pr.Merged, pr.State == "closed", nil
+}
+
+// ReviewPR is an open agent PR waiting for the owner's review.
+type ReviewPR struct {
+	Number  int
+	Title   string
+	Issue   int      // the issue its body closes (Closes #N), 0 if none
+	Labels  []string // the PR's labels (risk:low / risk:human once judged)
+	CI      string   // required check: "pass", "fail" or "pending"
+	Created time.Time
+}
+
+var closesRe = regexp.MustCompile(`(?i)\bcloses\s+#(\d+)`)
+
+// ReviewPRs lists open PRs whose head branch starts with agent/, oldest first,
+// with their labels, the issue they close and the required check's result.
+func (d *DevRepo) ReviewPRs(ctx context.Context) ([]ReviewPR, error) {
+	var list []struct {
+		Number    int       `json:"number"`
+		Title     string    `json:"title"`
+		Body      string    `json:"body"`
+		CreatedAt time.Time `json:"created_at"`
+		Head      struct {
+			Ref string `json:"ref"`
+			SHA string `json:"sha"`
+		} `json:"head"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+	}
+	q := url.Values{"state": {"open"}, "sort": {"created"}, "direction": {"asc"}, "per_page": {"100"}}
+	if err := d.do(ctx, http.MethodGet, "/pulls?"+q.Encode(), nil, &list); err != nil {
+		return nil, err
+	}
+	var out []ReviewPR
+	for _, p := range list {
+		if !strings.HasPrefix(p.Head.Ref, "agent/") {
+			continue
+		}
+		pr := ReviewPR{Number: p.Number, Title: p.Title, Created: p.CreatedAt}
+		if m := closesRe.FindStringSubmatch(p.Body); m != nil {
+			pr.Issue, _ = strconv.Atoi(m[1])
+		}
+		for _, l := range p.Labels {
+			pr.Labels = append(pr.Labels, l.Name)
+		}
+		ci, err := d.CI(ctx, p.Head.SHA)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case !ci.Done:
+			pr.CI = "pending"
+		case ci.Passed:
+			pr.CI = "pass"
+		default:
+			pr.CI = "fail"
+		}
+		out = append(out, pr)
+	}
+	return out, nil
 }

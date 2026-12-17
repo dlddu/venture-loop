@@ -146,6 +146,14 @@ input[type=text]{flex:1;min-width:8rem;padding:.35rem} button{padding:.35rem .8r
 <pre>{{if .Result}}{{.Result}}{{else}}(보고 없음){{end}}</pre></details>
 {{else}}<p>아직 실행이 없다.</p>{{end}}
 {{else}}<p class="meta">꺼져 있다(AGENT_RUNS).</p>{{end}}
+{{if .ReviewsOn}}
+<h2>리뷰 대기 PR</h2>
+{{if .ReviewsErr}}<p>GitHub 을 읽지 못했다.</p>
+{{else if .Reviews}}<table><tr><th>PR</th><th>제목</th><th>이슈</th><th>판정</th><th>pr-gate</th><th>연 지</th></tr>
+{{range .Reviews}}<tr><td><a href="https://github.com/dlddu/venture-loop/pull/{{.Number}}" target="_blank" rel="noopener">#{{.Number}}</a></td><td>{{short .Title 80}}</td>
+<td>{{if .Issue}}<a href="https://github.com/dlddu/venture-loop/issues/{{.Issue}}" target="_blank" rel="noopener">#{{.Issue}}</a>{{else}}—{{end}}</td><td>{{.Verdict}}</td><td>{{.CI}}</td><td>{{.Age}}</td></tr>{{end}}</table>
+{{else}}<p>리뷰 대기 없음</p>{{end}}
+{{end}}
 {{if .Dev}}
 <h2>개발 에이전트</h2>
 <p class="meta">매일 {{.DevHours}}시 {{.DevZone}} · 오늘 {{.DevUsed}}/{{.DevCap}}회</p>
@@ -235,6 +243,10 @@ func (h *Handler) renderConsole(w http.ResponseWriter, r *http.Request, msg stri
 		data["Used"] = h.runs.UsedToday()
 		data["Deadline"] = h.runs.Cfg.Deadline.String()
 		data["Model"] = h.runs.Cfg.Model
+	}
+	if h.reviews != nil {
+		rows, err := h.reviewRows(ctx, now)
+		data["ReviewsOn"], data["Reviews"], data["ReviewsErr"] = true, rows, err != nil
 	}
 	if h.dev != nil {
 		all := h.dev.Runs()
