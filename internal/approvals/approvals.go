@@ -39,6 +39,7 @@ type Handler struct {
 	dev         *dev.Runner
 	questions   *questions.Desk
 	experiments *ExperimentSource
+	reviews     *ReviewSource
 	version     string
 }
 
