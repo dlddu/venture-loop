@@ -142,7 +142,7 @@ func TestIssueToPRThenCIPasses(t *testing.T) {
 	e.jobs.status = Status{Done: true, ChecksOK: true, Base: "base1", Report: "요약: 경고 문구 고침\n바꾼 것: main.go",
 		Files: []File{{Path: "main.go", ContentBase64: "eA=="}}}
 	e.tick()
-	if len(e.repo.opened) != 1 || !strings.HasPrefix(e.repo.opened[0], "agent/issue-5-run-1 base1 agent(#5): 경고 문구 고침") {
+	if len(e.repo.opened) != 1 || !strings.HasPrefix(e.repo.opened[0], "agent/issue-5-run-1 base1 agent(#5): fix log") {
 		t.Fatalf("pr: %v", e.repo.opened)
 	}
 	runs := e.r.Runs()
@@ -158,6 +158,27 @@ func TestIssueToPRThenCIPasses(t *testing.T) {
 	e.tick()
 	if c := e.repo.comments[5]; len(c) != 2 || !strings.Contains(c[1], "CI 통과") {
 		t.Fatalf("comments: %v", c)
+	}
+}
+
+func TestPRTitleIsIssueTitleOnOneLine(t *testing.T) {
+	e := setup(t)
+	long := strings.Repeat("긴제목", 60)
+	e.repo.issues[0].Title = long
+	e.tick()
+	e.jobs.status = Status{Done: true, ChecksOK: true, Base: "b", Report: "요약: " + strings.Repeat("가", 200) + "\n바꾼 것: x",
+		Files: []File{{Path: "a.go", ContentBase64: "eA=="}}}
+	e.tick()
+	if len(e.repo.opened) != 1 {
+		t.Fatalf("opened: %v", e.repo.opened)
+	}
+	title := strings.TrimPrefix(e.repo.opened[0], "agent/issue-5-run-1 b ")
+	if strings.ContainsAny(title, "\r\n") || strings.Contains(title, "잘림") {
+		t.Fatalf("title: %q", title)
+	}
+	want := "agent(#5): " + string([]rune(long)[:120-1]) + "…"
+	if title != want {
+		t.Fatalf("title %q, want %q", title, want)
 	}
 }
 
