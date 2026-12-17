@@ -26,7 +26,7 @@ spec:
           # 태그의 단일 출처. main push 마다 CI 의 `pin` job 이 deploy 브랜치에서 이 자리를
           # 커밋 SHA 로 고친다 — main 에 남는 값(`bootstrap` 포함)은 운영과 무관하다.
           # 태그가 불변이므로 imagePullPolicy 는 기본값(IfNotPresent)이 옳다.
-          image: ghcr.io/dlddu/venture-loop:bootstrap
+          image: ghcr.io/dlddu/venture-loop:2b493038ee0e1eeecf3b1ba77d7c36f8f4f033bf
           env:
             - name: DATA_DIR
               value: /data
@@ -81,7 +81,7 @@ spec:
               value: venture-loop-agents
             # image.yml 의 pin 이 deploy/ 전체에서 이 참조를 main SHA 로 고정한다.
             - name: AGENT_IMAGE
-              value: ghcr.io/dlddu/venture-loop-agent:bootstrap
+              value: ghcr.io/dlddu/venture-loop-agent:2b493038ee0e1eeecf3b1ba77d7c36f8f4f033bf
             # 개발 에이전트(internal/dev). 예산(2026-12-13 사람 결정): 06–08시 KST 매시 한 번, 하루 3회,
             # 회당 30분, 한 번에 하나, sonnet. 운영 에이전트와 같은 Claude 구독·같은 네임스페이스를 쓰되
             # 시간대를 나눈다. 소유자가 쓰고 소유자가 agent:ready 를 붙인 이슈만 집는다. 쓰기 스위치가
@@ -101,7 +101,7 @@ spec:
             - name: DEV_OWNER
               value: dlddu
             - name: DEV_AGENT_IMAGE
-              value: ghcr.io/dlddu/venture-loop-dev-agent:bootstrap
+              value: ghcr.io/dlddu/venture-loop-dev-agent:2b493038ee0e1eeecf3b1ba77d7c36f8f4f033bf
             # 주간 리포트(internal/report): 월요일 09시 KST, venture-loop 이슈로. 지표 4개와 등급 후보.
             - name: WEEKLY_REPORT
               value: "on"

@@ -37,7 +37,7 @@ spec:
           initContainers:
             - name: snapshot
               # pin 이 deploy 브랜치에서 Deployment 와 같은 SHA 로 고친다.
-              image: ghcr.io/dlddu/venture-loop:bootstrap
+              image: ghcr.io/dlddu/venture-loop:2b493038ee0e1eeecf3b1ba77d7c36f8f4f033bf
               args: ["snapshot", "/data/ledger.jsonl", "/work/ledger.jsonl"]
               resources:
                 requests:
