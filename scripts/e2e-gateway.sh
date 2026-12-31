@@ -73,11 +73,17 @@ runs=$(curl -fsS "$BASE/admin/runs" -H "Authorization: Bearer $ADMIN" | jq -r 't
 echo "ok  /admin/runs → array"
 tools=$(curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | jq -r '[.result.tools[].name] | sort | join(",")')
-[ "$tools" = "ask_owner,gateway_status,history,request_action,settlement" ] || { echo "::error::tools: $tools"; exit 1; }
+[ "$tools" = "ask_owner,gateway_status,history,report_instruction,request_action,settlement" ] || { echo "::error::tools: $tools"; exit 1; }
 echo "ok  MCP tools → $tools"
 q=$(curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_owner","arguments":{"title":"e2e 질문","context":"e2e","options":[{"label":"가","detail":"되돌릴 수 있음"},{"label":"나","detail":"안전"}],"recommend":1,"why":"e2e","default":2,"deadline_hours":4}}}' | jq -r '.result.structuredContent.question')
 [ "$q" -gt 0 ] 2>/dev/null || { echo "::error::ask_owner: $q"; exit 1; }
 hq=$(curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"history","arguments":{}}}' | jq -r '.result.structuredContent.questions[-1].title')
 [ "$hq" = "e2e 질문" ] || { echo "::error::history questions: $hq"; exit 1; }
 echo "ok  ask_owner → question $q, in history"
+# Instructions come from the owner's console only: an agent sees the (empty) list and cannot report on one that does not exist.
+hi=$(curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"history","arguments":{}}}' | jq -c '.result.structuredContent.instructions')
+[ "$hi" = "[]" ] || { echo "::error::history instructions: $hi"; exit 1; }
+ri=$(curl -fsS "$BASE/mcp" -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"report_instruction","arguments":{"id":999999,"state":"done","note":"e2e"}}}' | jq -r '.result.isError')
+[ "$ri" = true ] || { echo "::error::report_instruction on an unknown id: isError=$ri"; exit 1; }
+echo "ok  instructions → empty list, unknown id refused"
 echo "gateway e2e passed"

@@ -55,6 +55,7 @@ AI가 구축·운영·유지보수를 맡고, 사람은 규칙과 되돌릴 수 
 - 에이전트 로그: 실행의 단계마다(말, 도구 호출, 도구 결과) 한 줄씩 파드 로그로 내보내고, Alloy 가 Loki 로 보낸다(`{namespace="venture-loop-agents"}`).
 
 - 사람에게 묻기(`internal/questions`): 에이전트는 MCP `ask_owner` 로 사람만 정할 수 있는 결정을 묻는다(선택지 2~4개, 추천과 이유, 기한, 답이 없을 때의 기본값). 장부(`question_asked`/`question_answered`)에 남고, "결정 필요 #N" 푸시가 간다(22–08시에 생긴 질문은 08시 KST 에). 사람은 운영 화면의 "결정 대기"에서 답하고, 기한이 지나면 기본값이 답이 된다. 답은 다음 실행의 `history` 에 들어간다. 열린 질문은 3개까지. 언제 묻는지는 `agent/PLAYBOOK.md` "사람에게 묻기".
+- 에이전트에게 지시(`internal/instructions`): 사람이 운영 화면의 "에이전트에게 지시" 칸에 적으면 장부(`instruction_given`)에 남고, 다음 실행이 `history` 의 `instructions` 에서 읽어 가장 먼저 처리한다. "지시하고 지금 실행"은 하루 실행 횟수 안에서 바로 실행을 시작한다. 에이전트는 MCP `report_instruction` 으로 진행 중·완료·못 함을 적고(`instruction_reported`), 화면에 그대로 보인다. 열린 지시는 5건까지, 취소할 수 있다(`instruction_cancelled`). 지시는 권한이 아니다: 쓰기 스위치·정책·승인은 그대로 적용된다.
 
 ## 무인 개발 (플랫폼 코드)
 
