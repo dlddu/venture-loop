@@ -41,6 +41,7 @@ type Handler struct {
 	questions    *questions.Desk
 	instructions *instructions.Desk
 	experiments  *ExperimentSource
+	reviews      *ReviewSource
 	version      string
 }
 
