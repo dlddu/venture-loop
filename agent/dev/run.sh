@@ -39,12 +39,28 @@ out="$HOME/out.json"; err="$HOME/err.log"
 agent() { # agent <prompt>; returns 0, 75, 124 or 1
   local left=$(( end - $(date +%s) ))
   [ "$left" -gt 90 ] || return 124
+  local events="$HOME/events-$(date +%s).jsonl"
+  # stream-json: every step goes to the pod log as it happens, one short line each, so Alloy
+  # ships it to Loki while the pod runs (a finished pod goes with its node, log and all).
   timeout --signal=TERM --kill-after=30 "$left" \
-    claude -p "$1" --model "$model" --output-format json --append-system-prompt "$rules" \
+    claude -p "$1" --model "$model" --output-format stream-json --verbose --append-system-prompt "$rules" \
       --no-session-persistence --strict-mcp-config \
-      --allowedTools "${tools[@]}" --disallowedTools "${denied[@]}" >"$out" 2>"$err"
-  local rc=$?
+      --allowedTools "${tools[@]}" --disallowedTools "${denied[@]}" 2>"$err" | tee "$events" | jq --unbuffered -r '
+      def cut(n): if length > n then .[0:n] + "…" else . end;
+      def text: if type == "string" then . else tojson end;
+      if .type == "assistant" then
+        (.message.content[]? |
+          if .type == "text" then "say: " + (.text | gsub("\n"; " ") | cut(500))
+          elif .type == "tool_use" then "tool: " + .name + " " + (.input | tojson | cut(300))
+          else empty end)
+      elif .type == "user" then
+        (.message.content[]? | select(.type == "tool_result") |
+          "tool result" + (if .is_error then " (error)" else "" end) + ": " + (.content | text | gsub("\n"; " ") | cut(200)))
+      elif .type == "system" and .subtype == "init" then "start: model " + (.model // "?") + ", tools " + ((.tools // []) | length | tostring)
+      else empty end' 2>/dev/null
+  local rc=${PIPESTATUS[0]}
   cat "$err" >&2
+  jq -c 'select(.type == "result")' "$events" 2>/dev/null | tail -n 1 > "$out" || true
   local r; r=$(jq -r '.result // ""' "$out" 2>/dev/null) && [ -n "$r" ] && result="$r"
   cost=$(jq -r --argjson c "$cost" '$c + (.total_cost_usd // 0)' "$out" 2>/dev/null || echo "$cost")
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then return 124; fi
