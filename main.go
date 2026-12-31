@@ -21,6 +21,7 @@ import (
 	"github.com/dlddu/venture-loop/internal/dev"
 	"github.com/dlddu/venture-loop/internal/gateway"
 	"github.com/dlddu/venture-loop/internal/github"
+	"github.com/dlddu/venture-loop/internal/instructions"
 	"github.com/dlddu/venture-loop/internal/kube"
 	"github.com/dlddu/venture-loop/internal/ledger"
 	"github.com/dlddu/venture-loop/internal/metrics"
@@ -198,6 +199,9 @@ func run() error {
 		desk.Push = p.Push
 	}
 	cfg.Questions = desk
+	// Instructions from the owner to agents: given on the console, read through history.
+	orders := &instructions.Desk{GW: gw}
+	cfg.Instructions = orders
 	srv := &http.Server{
 		Addr:              env("LISTEN_ADDR", "0.0.0.0:8080"),
 		Handler:           server.New(gw, cfg),
@@ -229,7 +233,7 @@ func run() error {
 	// IngressRoute behind Authelia (a network policy keeps everything else out).
 	var page *http.Server
 	if addr := os.Getenv("APPROVALS_LISTEN_ADDR"); addr != "" {
-		ap := approvals.New(gw).WithRuns(runner).WithDev(devRunner).WithQuestions(desk).WithVersion(version).
+		ap := approvals.New(gw).WithRuns(runner).WithDev(devRunner).WithQuestions(desk).WithInstructions(orders).WithVersion(version).
 			WithExperiments(&approvals.ExperimentSource{List: ghApp.Experiments, State: kc.Experiment, Domain: env("EXPERIMENTS_DOMAIN", "dlddu.dev")})
 		if devRunner != nil {
 			ap = ap.WithReviews(&approvals.ReviewSource{List: devRunner.Repo.(*github.DevRepo).ReviewPRs})
