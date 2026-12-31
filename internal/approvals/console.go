@@ -15,6 +15,7 @@ import (
 
 	"github.com/dlddu/venture-loop/internal/dev"
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/instructions"
 	"github.com/dlddu/venture-loop/internal/questions"
 	"github.com/dlddu/venture-loop/internal/runs"
 	"github.com/dlddu/venture-loop/internal/settle"
@@ -23,6 +24,12 @@ import (
 // WithQuestions adds the owner question desk.
 func (h *Handler) WithQuestions(d *questions.Desk) *Handler {
 	h.questions = d
+	return h
+}
+
+// WithInstructions adds the owner's instructions to the agents (nil: no section).
+func (h *Handler) WithInstructions(d *instructions.Desk) *Handler {
+	h.instructions = d
 	return h
 }
 
@@ -44,6 +51,8 @@ func (h *Handler) routeConsole() {
 	h.mux.HandleFunc("POST /runs", h.postRun)
 	h.mux.HandleFunc("POST /pause", h.postPause)
 	h.mux.HandleFunc("POST /questions/{id}", h.postAnswer)
+	h.mux.HandleFunc("POST /instructions", h.postInstruction)
+	h.mux.HandleFunc("POST /instructions/{id}/cancel", h.postCancelInstruction)
 }
 
 // sign makes the form token for one kind of action by one user.
@@ -80,6 +89,19 @@ var consolePage = template.Must(template.New("c").Funcs(template.FuncMap{
 	"money": func(minor int64, cur string) string {
 		return fmt.Sprintf("%.2f %s", float64(minor)/100, strings.ToUpper(cur))
 	},
+	"istate": func(s string) string {
+		switch s {
+		case instructions.StateProgress:
+			return "진행 중"
+		case instructions.StateDone:
+			return "완료"
+		case instructions.StateBlocked:
+			return "못 함"
+		case instructions.StateCancelled:
+			return "취소"
+		}
+		return "대기"
+	},
 	"usd": func(v float64) string { return fmt.Sprintf("$%.2f", v) },
 	"short": func(s string, n int) string {
 		r := []rune(s)
@@ -101,7 +123,7 @@ table{border-collapse:collapse;width:100%;font-size:.85rem} td,th{padding:.3rem 
 details{border:1px solid #e4e4e4;border-radius:.4rem;padding:.4rem .6rem;margin:.4rem 0} summary{cursor:pointer}
 pre{white-space:pre-wrap;word-break:break-word;font:inherit;margin:.4rem 0 0}
 form{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin:.4rem 0}
-input[type=text]{flex:1;min-width:8rem;padding:.35rem} button{padding:.35rem .8rem;border-radius:.4rem;border:1px solid #1c1c1c;background:#fff}
+input[type=text]{flex:1;min-width:8rem;padding:.35rem} textarea{width:100%;box-sizing:border-box;padding:.35rem;font:inherit} button{padding:.35rem .8rem;border-radius:.4rem;border:1px solid #1c1c1c;background:#fff}
 .danger{border-color:#8a1c1c;color:#8a1c1c} .num{text-align:right;white-space:nowrap}
 </style></head><body>
 <h1>venture-loop</h1>
@@ -134,7 +156,18 @@ input[type=text]{flex:1;min-width:8rem;padding:.35rem} button{padding:.35rem .8r
 {{else}}<p class="meta">없다.</p>{{end}}
 {{if .Answered}}<p class="meta">최근 답:</p><table>{{range .Answered}}<tr><td>#{{.ID}} {{.Title}}</td><td><b>{{.ChoiceLabel}}</b>{{if .Note}}<div class="meta">{{.Note}}</div>{{end}}</td><td class="meta">{{if eq .By "default"}}기본값{{else}}{{.By}}{{end}} · {{kst .Answered}}</td></tr>{{end}}</table>{{end}}
 
-<h2>승인 대기 {{.Pending}}건</h2>
+{{if .Instructions}}<h2>에이전트에게 지시</h2>
+<form method="post" action="/instructions"><input type="hidden" name="token" value="{{.InstructionToken}}">
+<textarea name="text" rows="4" maxlength="2000" placeholder="무엇을 해 달라는지, 어떻게 되면 끝인지" required>{{.Draft}}</textarea>
+<button name="when" value="next">지시하기</button>{{if .Runs}} <button name="when" value="now">지시하고 지금 실행</button>{{end}}</form>
+<p class="meta">다음 실행이 가장 먼저 읽고 처리한다. 지시로도 쓰기 스위치·정책·승인은 건너뛰지 못한다.</p>
+{{range .InstrOpen}}<details open><summary><b>#{{.ID}}</b> <span class="state on">{{istate .State}}</span> <span class="meta">· {{kst .Given}}</span></summary>
+<pre>{{.Text}}</pre>{{if .Note}}<p class="meta">{{.Agent}} · {{kst .Updated}}</p><pre>{{.Note}}</pre>{{end}}
+<form method="post" action="/instructions/{{.ID}}/cancel"><input type="hidden" name="token" value="{{$.InstructionToken}}"><button class="danger">취소</button></form></details>
+{{end}}{{range .InstrClosed}}<details><summary><b>#{{.ID}}</b> <span class="state {{if eq .State "done"}}on{{else}}off{{end}}">{{istate .State}}</span> {{short .Text 60}} <span class="meta">· {{kst .Updated}}</span></summary>
+<pre>{{.Text}}</pre>{{if .Note}}<p class="meta">{{.Agent}}</p><pre>{{.Note}}</pre>{{end}}</details>
+{{end}}
+{{end}}<h2>승인 대기 {{.Pending}}건</h2>
 <p><a href="/approvals">승인 페이지로</a></p>
 
 <h2>에이전트 실행</h2>
@@ -182,6 +215,12 @@ type settleView struct {
 func (h *Handler) console(w http.ResponseWriter, r *http.Request) { h.renderConsole(w, r, "") }
 
 func (h *Handler) renderConsole(w http.ResponseWriter, r *http.Request, msg string) {
+	h.renderDraft(w, r, msg, "")
+}
+
+// renderDraft renders the console with draft kept in the instruction box, so a
+// refused instruction is not lost.
+func (h *Handler) renderDraft(w http.ResponseWriter, r *http.Request, msg, draft string) {
 	u, ctx := user(r), r.Context()
 	st := h.gw.Status()
 	now := time.Now()
@@ -216,6 +255,11 @@ func (h *Handler) renderConsole(w http.ResponseWriter, r *http.Request, msg stri
 		data["Open"], data["Answered"] = open, reverse(done)
 	} else {
 		data["Open"] = []questions.Question{}
+	}
+	if h.instructions != nil {
+		open, closed := h.instructions.Split(5)
+		data["Instructions"], data["InstructionToken"], data["Draft"] = true, h.sign(u, "instruction"), draft
+		data["InstrOpen"], data["InstrClosed"] = open, reverse(closed)
 	}
 	if h.runs != nil {
 		all := h.runs.Runs()
@@ -352,4 +396,53 @@ func (h *Handler) postAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("owner answered", "question", id, "choice", choice, "by", u)
 	h.renderConsole(w, r, fmt.Sprintf("#%d 에 '%s' 로 답했다. 다음 에이전트 실행이 따른다.", id, q.ChoiceLabel()))
+}
+
+// postInstruction records an instruction and, when asked, starts a run for it.
+// The instruction stays even when the run does not start (budget, a run in
+// progress): the next scheduled run reads it.
+func (h *Handler) postInstruction(w http.ResponseWriter, r *http.Request) {
+	if !h.checkForm(w, r, "instruction") {
+		return
+	}
+	u, text := user(r), r.PostForm.Get("text")
+	if h.instructions == nil {
+		h.renderConsole(w, r, "지시 기능이 꺼져 있다.")
+		return
+	}
+	i, err := h.instructions.Give(text, "owner:"+u)
+	if err != nil {
+		h.renderDraft(w, r, "지시를 남기지 못했다: "+err.Error(), text)
+		return
+	}
+	slog.Info("owner instruction", "id", i.ID, "by", u)
+	msg := fmt.Sprintf("지시 #%d 를 남겼다. ", i.ID)
+	if r.PostForm.Get("when") != "now" || h.runs == nil {
+		h.renderConsole(w, r, msg+"다음 에이전트 실행이 읽는다.")
+		return
+	}
+	run, err := h.runs.StartNow(r.Context(), fmt.Sprintf("owner:%s: 지시 #%d", u, i.ID))
+	if err != nil {
+		h.renderConsole(w, r, msg+"지금 시작하지는 못했다: "+err.Error()+". 다음 정기 실행이 읽는다.")
+		return
+	}
+	h.renderConsole(w, r, msg+fmt.Sprintf("실행 #%d 이 시작됐다. 끝나면 푸시가 온다.", run.Run))
+}
+
+func (h *Handler) postCancelInstruction(w http.ResponseWriter, r *http.Request) {
+	if !h.checkForm(w, r, "instruction") {
+		return
+	}
+	u := user(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if h.instructions == nil || err != nil {
+		h.renderConsole(w, r, "취소할 지시가 없다.")
+		return
+	}
+	if _, err := h.instructions.Cancel(id, "owner:"+u); err != nil {
+		h.renderConsole(w, r, fmt.Sprintf("지시 #%d 를 취소하지 못했다: %v", id, err))
+		return
+	}
+	slog.Info("owner instruction cancelled", "id", id, "by", u)
+	h.renderConsole(w, r, fmt.Sprintf("지시 #%d 를 취소했다.", id))
 }

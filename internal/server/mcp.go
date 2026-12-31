@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/dlddu/venture-loop/internal/gateway"
+	"github.com/dlddu/venture-loop/internal/instructions"
 	"github.com/dlddu/venture-loop/internal/questions"
 	"github.com/dlddu/venture-loop/internal/runs"
 )
@@ -49,7 +50,7 @@ var tools = []map[string]any{
 	},
 	{
 		"name":        "history",
-		"description": "What happened before this run: the last agent runs with their final reports, the last gateway requests (who asked what, the verdict, and whether it worked), and the questions to the owner with their answers. Read it first so you continue the work instead of repeating it, and follow any answer.",
+		"description": "What happened before this run: the last agent runs with their final reports, the last gateway requests (who asked what, the verdict, and whether it worked), the questions to the owner with their answers, and the owner's instructions (instructions: the ones still open; instructions_closed: the last finished ones). Read it first so you continue the work instead of repeating it, follow any answer, and carry out open instructions before anything else.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"runs":     map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "description": "Runs to show (default 5)."},
 			"requests": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Requests to show (default 30)."},
@@ -68,6 +69,15 @@ var tools = []map[string]any{
 			"default":        map[string]any{"type": "integer", "minimum": 1, "description": "Number (1-based) of the option taken if nobody answers by the deadline."},
 			"deadline_hours": map[string]any{"type": "integer", "minimum": 4, "maximum": 168, "description": "Default 48."},
 			"experiment":     map[string]any{"type": "string"},
+		}},
+	},
+	{
+		"name":        "report_instruction",
+		"description": "Report on an open instruction from the owner (history: instructions). progress: started, the next run continues. done: carried out and checked. blocked: cannot be carried out, the note says why and what would unblock it. done and blocked close it. The owner reads the note on the console.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"id", "state", "note"}, "properties": map[string]any{
+			"id":    map[string]any{"type": "integer", "minimum": 1, "description": "The instruction's id."},
+			"state": map[string]any{"type": "string", "enum": []string{instructions.StateProgress, instructions.StateDone, instructions.StateBlocked}},
+			"note":  map[string]any{"type": "string", "description": "What you did, how you checked it, and what is left. At most 1000 characters."},
 		}},
 	},
 	{
@@ -163,6 +173,9 @@ func (s *Server) callTool(agent, name string, args json.RawMessage) (any, *rpcEr
 		if s.cfg.Questions != nil {
 			out["questions"] = s.cfg.Questions.Recent(10)
 		}
+		if s.cfg.Instructions != nil {
+			out["instructions"], out["instructions_closed"] = s.cfg.Instructions.Split(5)
+		}
 		return toolResult(out, false), nil
 	case "ask_owner":
 		if s.cfg.Questions == nil {
@@ -178,6 +191,23 @@ func (s *Server) callTool(agent, name string, args json.RawMessage) (any, *rpcEr
 		}
 		return toolResult(map[string]any{"question": q.ID, "deadline": q.Deadline, "default": q.Default,
 			"note": "The owner is notified (at 08:00 KST if asked at night). Leave this matter until history shows the answer; at the deadline the default is taken."}, false), nil
+	case "report_instruction":
+		if s.cfg.Instructions == nil {
+			return toolResult(map[string]string{"error": "instructions are off"}, true), nil
+		}
+		var a struct {
+			ID    int64  `json:"id"`
+			State string `json:"state"`
+			Note  string `json:"note"`
+		}
+		if err := json.Unmarshal(args, &a); err != nil {
+			return toolResult(map[string]string{"error": "invalid arguments: " + err.Error()}, true), nil
+		}
+		i, err := s.cfg.Instructions.Report(agent, a.ID, a.State, a.Note)
+		if err != nil {
+			return toolResult(map[string]string{"error": err.Error()}, true), nil
+		}
+		return toolResult(map[string]any{"instruction": i.ID, "state": i.State, "open": i.Open()}, false), nil
 	case "settlement":
 		var a struct{ Days int }
 		json.Unmarshal(args, &a)
